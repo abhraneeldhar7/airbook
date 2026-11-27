@@ -1,0 +1,25 @@
+# PDFs: test books and any other copyrighted material stay local
+*.pdf
+*.epub
+*.mobi
+*.djvu
+
+# Generated output
+prototype/out/
+*.airbook
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
