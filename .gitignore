@@ -6,7 +6,7 @@
 *.azw3
 
 # Generated output and caches, all inside prototype/
-prototype/out/
+prototype/out/*
 prototype/output/
 prototype/data/raw/
 *.airbook
