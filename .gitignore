@@ -1,25 +1,42 @@
-# PDFs: test books and any other copyrighted material stay local
+# Books and scanned material stay local. Never commit someone else's PDF.
 *.pdf
 *.epub
 *.mobi
 *.djvu
+*.azw3
 
-# Generated output
-prototype/out/
+# Engine output and caches
+out/
+data/raw/
+data/profiles/
 *.airbook
 
+# Legacy prototype artifacts
+prototype/out/
+prototype/.venv/
+
 # Python
+.venv/
+venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
-.venv/
-venv/
 build/
 dist/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Models: large binaries are fetched or generated locally
+models/*.onnx
+models/*.pkl
+models/*.bin
+models/*.safetensors
 
 # Editors and OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+desktop.ini
+*.log
