@@ -48,6 +48,7 @@ class Block:
     pages: list[int] = field(default_factory=list)
     section: str | None = None
     marks: list[dict] = field(default_factory=list)
+    asset: str | None = None
 
 
 @dataclass(slots=True)

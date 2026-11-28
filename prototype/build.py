@@ -128,6 +128,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     print(f"pages kind {labelled['page_kinds']}")
     print(f"merges     {composed['merges']}")
     print(f"toc        {len(book.toc)} entries  check {book.meta.get('toc_check')}")
+    print(f"assets     {written['assets']}")
     print(f"json       {written['json']}  {written['bytes']} bytes")
     print(f"markdown   {written['markdown']}")
     print(f"seconds    {seconds:.2f}")
