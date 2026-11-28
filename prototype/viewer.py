@@ -3,8 +3,9 @@
 Reads liteparse output plus rendered page images and writes one self contained HTML file.
 No server, no dependencies. Left is the page, right is what the extractor thinks is there.
 
-Usage:
-    python tools/viewer.py --raw prototype/out/dorian.json --pages data/raw/dorian/pages
+Usage, run from the repo root:
+    lit screenshot prototype/test_pdf/<book>.pdf -o prototype/data/raw/<book>/pages --dpi 110
+    python prototype/viewer.py --raw prototype/out/<book>.json --pages prototype/data/raw/<book>/pages
 """
 
 import argparse
@@ -115,8 +116,8 @@ def build_pages(raw):
     return pages, stats
 
 
-def html(pages, image_dir, title):
-    rel = os.path.relpath(image_dir, os.path.dirname(os.path.abspath("out/viewer.html"))).replace("\\", "/")
+def html(pages, image_dir, title, out_path):
+    rel = os.path.relpath(image_dir, os.path.dirname(os.path.abspath(out_path))).replace("\\", "/")
     data = json.dumps(pages, ensure_ascii=False, separators=(",", ":"))
     return f"""<!doctype html>
 <html>
@@ -295,8 +296,8 @@ render();
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", default="prototype/out/dorian.json")
-    ap.add_argument("--pages", default="data/raw/dorian/pages")
-    ap.add_argument("--out", default="out/viewer.html")
+    ap.add_argument("--pages", default="prototype/data/raw/dorian/pages")
+    ap.add_argument("--out", default="prototype/out/viewer.html")
     ap.add_argument("--title", default="reader view")
     args = ap.parse_args()
 
@@ -305,7 +306,7 @@ def main():
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
-        f.write(html(pages, args.pages, args.title))
+        f.write(html(pages, args.pages, args.title, args.out))
 
     print(f"pages      {len(pages)}")
     print(f"lines      {stats['lines']}")
