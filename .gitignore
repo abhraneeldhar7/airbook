@@ -5,14 +5,17 @@
 *.djvu
 *.azw3
 
-# Engine output and caches
-out/
-data/raw/
-data/profiles/
+# Generated output and caches, all inside prototype/
+prototype/out/
+prototype/output/
+prototype/data/raw/
 *.airbook
 
-# Legacy prototype artifacts
-prototype/out/
+# Labels and golden files are the only irreplaceable data. Keep them tracked.
+!prototype/data/labels/
+!prototype/data/golden/
+
+# Environment
 prototype/.venv/
 
 # Python
@@ -32,6 +35,8 @@ models/*.onnx
 models/*.pkl
 models/*.bin
 models/*.safetensors
+prototype/models/*.onnx
+prototype/models/*.pkl
 
 # Editors and OS
 .vscode/
