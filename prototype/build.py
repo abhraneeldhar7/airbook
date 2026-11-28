@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from statistics import median
 
-from airbook import blocks, furniture, parse_book
+from airbook import blocks, compose, furniture, labels, parse_book, structure, write
 
 PAGE_NUMBER = re.compile(r"^[0-9ivxlcdm]+$", re.IGNORECASE)
 
@@ -92,6 +92,48 @@ def cmd_blocks(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_structure(args: argparse.Namespace) -> int:
+    started = time.time()
+    book = parse_book(args.pdf, ocr=args.ocr)
+    furniture(book)
+    blocks(book)
+    stats = structure(book)
+    seconds = time.time() - started
+
+    print(f"file       {Path(args.pdf).name}")
+    print(f"sections   {stats['sections']}  levels {stats['levels']}")
+    print(f"toc        {stats['toc_entries']} entries")
+    print(f"printed    {stats['printed_contents_pages']} contents pages")
+    print(f"check      {stats['toc_check']}")
+    print(f"seconds    {seconds:.2f}")
+    for section in book.sections[:12]:
+        print(f"  {section.id} L{section.level} p{section.first_page:4d} {str(section.title)[:60]}")
+    return 0
+
+
+def cmd_build(args: argparse.Namespace) -> int:
+    started = time.time()
+    book = parse_book(args.pdf, ocr=args.ocr)
+    furniture(book)
+    blocks(book)
+    structure(book)
+    composed = compose(book)
+    labelled = labels(book)
+    written = write(book, args.out)
+    seconds = time.time() - started
+
+    print(f"file       {Path(args.pdf).name}")
+    print(f"pages      {len(book.pages)}")
+    print(f"sections   {len(book.sections)}  roles {labelled['section_roles']}")
+    print(f"pages kind {labelled['page_kinds']}")
+    print(f"merges     {composed['merges']}")
+    print(f"toc        {len(book.toc)} entries  check {book.meta.get('toc_check')}")
+    print(f"json       {written['json']}  {written['bytes']} bytes")
+    print(f"markdown   {written['markdown']}")
+    print(f"seconds    {seconds:.2f}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="airbook")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -110,6 +152,17 @@ def main() -> int:
     b.add_argument("pdf")
     b.add_argument("--ocr", action="store_true")
     b.set_defaults(func=cmd_blocks)
+
+    s = sub.add_parser("structure", help="build heading levels, sections and the toc")
+    s.add_argument("pdf")
+    s.add_argument("--ocr", action="store_true")
+    s.set_defaults(func=cmd_structure)
+
+    build = sub.add_parser("build", help="run the pipeline and write json plus markdown")
+    build.add_argument("pdf")
+    build.add_argument("-o", "--out", default="prototype/out")
+    build.add_argument("--ocr", action="store_true")
+    build.set_defaults(func=cmd_build)
 
     args = parser.parse_args()
     return args.func(args)

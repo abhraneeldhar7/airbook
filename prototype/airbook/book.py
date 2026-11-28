@@ -42,6 +42,8 @@ class Block:
     bbox: tuple[float, float, float, float]
     lines: list[str] = field(default_factory=list)
     level: int | None = None
+    size: float = 0.0
+    bold: bool = False
     role: str = "content"
     pages: list[int] = field(default_factory=list)
     section: str | None = None
@@ -64,9 +66,23 @@ class Page:
 
 
 @dataclass(slots=True)
+class Section:
+    id: str
+    title: str | None
+    level: int
+    blocks: list[str] = field(default_factory=list)
+    first_page: int = 0
+    last_page: int = 0
+    parent: str | None = None
+    role: str = "main"
+    read_default: bool = True
+    confidence: float = 1.0
+
+
+@dataclass(slots=True)
 class Book:
     pages: list[Page]
     meta: dict = field(default_factory=dict)
-    sections: list = field(default_factory=list)
-    toc: list = field(default_factory=list)
-    assets: list = field(default_factory=list)
+    sections: list[Section] = field(default_factory=list)
+    toc: list[dict] = field(default_factory=list)
+    assets: list[dict] = field(default_factory=list)

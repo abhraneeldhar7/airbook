@@ -60,7 +60,7 @@ def _blocks_for(page: Page, body: float, margin: float, spacing: float) -> list[
                 runs.append((tag, [line]))
             else:
                 runs[-1][1].append(line)
-        elif runs and runs[-1][0] == tag and tag != "heading":
+        elif runs and runs[-1][0] == tag:
             runs[-1][1].append(line)
         else:
             runs.append((tag, [line]))
@@ -132,7 +132,7 @@ def _tag(
         return "heading"
     if short and line.bold and (gap or NUMBERED.match(line.text)):
         return "heading"
-    if short and gap and NUMBERED.match(line.text):
+    if short and gap and NUMBERED.match(line.text) and line.size >= body * 0.95:
         return "heading"
     if line.x >= margin + 2 * spacing - 1:
         return "quote"
@@ -188,4 +188,6 @@ def _block(page: Page, first: Line, kind: str, text: str, role: str, lines: list
         role=role,
         pages=[page.index],
         marks=marks,
+        size=max(line.size for line in lines),
+        bold=all(line.bold for line in lines),
     )
