@@ -64,6 +64,76 @@ def inside(line, block):
 
 
 def build_pages(raw):
+    """Accept either a liteparse dump or an airbook output file."""
+    if isinstance(raw.get("blocks"), dict):
+        return build_airbook(raw)
+    return build_liteparse(raw)
+
+
+def build_airbook(raw):
+    pages = []
+    stats = {
+        "lines": 0,
+        "blocks": 0,
+        "orphan_lines": 0,
+        "orphan_numbers": 0,
+        "empty_pages": 0,
+        "heading_blocks": 0,
+        "font_sizes": set(),
+        "longest_paragraph": 0,
+    }
+    library = raw.get("blocks", {})
+    for page in raw.get("pages", []):
+        blocks = []
+        for block_id in page.get("blocks", []):
+            block = library.get(block_id)
+            if not block:
+                continue
+            box = block.get("bbox")
+            bbox = (
+                {
+                    "x": box[0],
+                    "y": box[1],
+                    "width": max(box[2] - box[0], 1.0),
+                    "height": max(box[3] - box[1], 1.0),
+                }
+                if box and len(box) == 4
+                else {"x": 0, "y": 0, "width": 0, "height": 0}
+            )
+            blocks.append(
+                {
+                    "kind": block.get("kind") or "paragraph",
+                    "role": block.get("role") or "content",
+                    "level": block.get("level"),
+                    "bbox": bbox,
+                    "text": (block.get("text") or "")[:400],
+                }
+            )
+        stats["blocks"] += len(blocks)
+        stats["empty_pages"] += 1 if page.get("empty") else 0
+        stats["heading_blocks"] += sum(1 for block in blocks if block["kind"] == "heading")
+        stats["longest_paragraph"] = max(
+            [stats["longest_paragraph"]]
+            + [len(block["text"]) for block in blocks if block["kind"] == "paragraph"]
+        )
+        pages.append(
+            {
+                "index": page.get("index", len(pages)),
+                "source_page": page.get("source_page", len(pages) + 1),
+                "width": page.get("width") or 612.0,
+                "height": page.get("height") or 792.0,
+                "label": page.get("label"),
+                "kind": page.get("kind"),
+                "blocks": blocks,
+                "lines": [],
+                "orphans": [],
+                "items": 0,
+            }
+        )
+    return pages, stats
+
+
+def build_liteparse(raw):
     pages = []
     stats = {
         "lines": 0,
@@ -82,6 +152,7 @@ def build_pages(raw):
             blocks.append(
                 {
                     "kind": block["kind"],
+                    "role": "content",
                     "level": block.get("level"),
                     "bbox": block["bbox"],
                     "text": (block.get("text") or "")[:400],
@@ -107,6 +178,8 @@ def build_pages(raw):
                 "source_page": page["page"],
                 "width": page["width"],
                 "height": page["height"],
+                "label": str(page.get("page_label") or ""),
+                "kind": None,
                 "blocks": blocks,
                 "lines": lines,
                 "orphans": orphans,
@@ -116,8 +189,8 @@ def build_pages(raw):
     return pages, stats
 
 
-def html(pages, image_dir, title, out_path):
-    rel = os.path.relpath(image_dir, os.path.dirname(os.path.abspath(out_path))).replace("\\", "/")
+def html(pages, image_dir, title, out_path, has_images=True):
+    rel = os.path.relpath(image_dir, os.path.dirname(os.path.abspath(out_path))).replace("\\", "/") if image_dir else "."
     data = json.dumps(pages, ensure_ascii=False, separators=(",", ":"))
     return f"""<!doctype html>
 <html>
@@ -170,6 +243,7 @@ def html(pages, image_dir, title, out_path):
 <script>
 const PAGES = {data};
 const IMGDIR = "{rel}";
+const HAS_IMG = {str(has_images).lower()};
 let cur = 0;
 
 const el = (id) => document.getElementById(id);
@@ -194,18 +268,21 @@ function box(x, y, w, h, page, cls, title) {{
 
 function render() {{
   const page = PAGES[cur];
-  el("img").src = IMGDIR + "/page_" + page.source_page + ".png";
-  el("pos").textContent = "index " + page.index + "  /  " + (PAGES.length - 1);
+  if (HAS_IMG) {{ el("img").style.display = "block"; el("img").src = IMGDIR + "/page_" + page.source_page + ".png"; }}
+  else {{ el("img").style.display = "none"; }}
+  el("pos").textContent = "index " + page.index + "  /  " + (PAGES.length - 1)
+    + (page.label ? "   page " + page.label : "") + (page.kind ? "   (" + page.kind + ")" : "");
   el("jump").value = page.index;
-  el("stats").textContent = page.items + " items, " + page.blocks.length + " blocks, "
+  el("stats").textContent = page.blocks.length + " blocks, "
                           + page.lines.length + " lines, " + page.orphans.length + " orphans";
 
   const boxes = el("boxes");
   boxes.innerHTML = "";
   page.blocks.forEach((b, i) => {{
     const d = box(b.bbox.x, b.bbox.y, b.bbox.width, b.bbox.height, page, "box",
-                  b.kind + (b.level ? " h" + b.level : ""));
-    d.style.borderColor = colorOf(b.kind);
+                  b.kind + (b.level ? " h" + b.level : "") + (b.role && b.role !== "content" ? " / " + b.role : ""));
+    d.style.borderColor = b.role && b.role !== "content" ? "#ff5d5d" : colorOf(b.kind);
+    if (b.role && b.role !== "content") d.style.borderStyle = "dashed";
     d.onclick = () => highlight(i);
     d.dataset.i = i;
     boxes.appendChild(d);
@@ -236,6 +313,7 @@ function render() {{
     d.dataset.i = i;
     d.onclick = () => highlight(i);
     const meta = b.kind + (b.level ? " level " + b.level : "")
+               + (b.role && b.role !== "content" ? " / " + b.role : "")
                + "  x" + Math.round(b.bbox.x) + " y" + Math.round(b.bbox.y)
                + " w" + Math.round(b.bbox.width) + " h" + Math.round(b.bbox.height);
     d.innerHTML = '<div class="meta">' + meta + '</div><div class="txt">'
@@ -293,29 +371,46 @@ render();
 """
 
 
+def render_pages(pdf, pages_dir):
+    from liteparse import LiteParse
+
+    parser = LiteParse(ocr_enabled=False, quiet=True)
+    shots = parser.screenshot(pdf)
+    os.makedirs(pages_dir, exist_ok=True)
+    for shot in shots:
+        number = getattr(shot, "page_num", None) or getattr(shot, "page", None)
+        with open(os.path.join(pages_dir, f"page_{number}.png"), "wb") as handle:
+            handle.write(shot.image_bytes)
+    return pages_dir
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--raw", default="prototype/out/dorian.json")
-    ap.add_argument("--pages", default="prototype/data/raw/dorian/pages")
-    ap.add_argument("--out", default="prototype/out/viewer.html")
+    ap.add_argument("--raw", required=True, help="airbook json, or a liteparse json dump")
+    ap.add_argument("--pages", help="directory of page_N.png images")
+    ap.add_argument("--pdf", help="render page images from this pdf when --pages is missing")
+    ap.add_argument("--out")
     ap.add_argument("--title", default="reader view")
     args = ap.parse_args()
 
     raw = json.load(open(args.raw, encoding="utf-8"))
     pages, stats = build_pages(raw)
 
-    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    with open(args.out, "w", encoding="utf-8") as f:
-        f.write(html(pages, args.pages, args.title, args.out))
+    out = args.out or os.path.splitext(os.path.abspath(args.raw))[0] + ".html"
+    image_dir = args.pages
+    if not image_dir and args.pdf:
+        image_dir = render_pages(args.pdf, os.path.join(os.path.dirname(out), "pages"))
+
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(html(pages, image_dir, args.title, out, has_images=bool(image_dir)))
 
     print(f"pages      {len(pages)}")
-    print(f"lines      {stats['lines']}")
     print(f"blocks     {stats['blocks']}  (headings {stats['heading_blocks']})")
-    print(f"orphans    {stats['orphan_lines']}  (page number shaped {stats['orphan_numbers']})")
-    print(f"empty      {stats['empty_pages']} pages")
-    print(f"font_size  distinct values: {sorted(stats['font_sizes'])}")
-    print(f"longest paragraph block: {stats['longest_paragraph']} chars")
-    print(f"wrote      {args.out}")
+    if stats["lines"]:
+        print(f"lines      {stats['lines']}  (orphans {stats['orphan_lines']})")
+    print(f"images     {image_dir or 'none'}")
+    print(f"wrote      {out}")
 
 
 if __name__ == "__main__":

@@ -160,7 +160,7 @@ def main() -> int:
 
     build = sub.add_parser("build", help="run the pipeline and write json plus markdown")
     build.add_argument("pdf")
-    build.add_argument("-o", "--out", default="prototype/out")
+    build.add_argument("-o", "--out", default=str(Path(__file__).resolve().parent / "out"))
     build.add_argument("--ocr", action="store_true")
     build.set_defaults(func=cmd_build)
 

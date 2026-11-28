@@ -39,6 +39,7 @@ def _payload(book: Book) -> dict:
                 "pages": block.pages,
                 "section": block.section,
                 "level": block.level,
+                "bbox": list(block.bbox),
                 "marks": block.marks,
             }
 
@@ -55,6 +56,8 @@ def _payload(book: Book) -> dict:
             {
                 "index": page.index,
                 "source_page": page.source_page,
+                "width": page.width,
+                "height": page.height,
                 "label": page.label,
                 "label_value": page.label_value,
                 "kind": page.kind,
