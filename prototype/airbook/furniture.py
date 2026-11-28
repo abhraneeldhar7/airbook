@@ -19,6 +19,12 @@ NOISE = ".,;:!?()[]{}\"'*-_|/\\"
 
 def run(book: Book) -> dict:
     body, margin, spacing, band = _typography(book)
+    book.meta["typography"] = {
+        "body_size": body,
+        "margin": margin,
+        "spacing": spacing,
+        "band": band,
+    }
     pages = book.pages
     marks: dict[str, str] = {}
 

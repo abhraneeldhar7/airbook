@@ -15,6 +15,8 @@ from .book import Book, Line, Page
 
 BOLD = re.compile(r"bold|black|semibold|demi|heavy", re.IGNORECASE)
 ITALIC = re.compile(r"italic|oblique", re.IGNORECASE)
+MONO = re.compile(r"mono|courier|consolas|menlo|code|typewriter", re.IGNORECASE)
+MATH = re.compile(r"cmmi|cmsy|msam|msbm|symbol|math", re.IGNORECASE)
 
 
 def parse_book(path: str, ocr: bool = False) -> Book:
@@ -38,10 +40,33 @@ def parse_book(path: str, ocr: bool = False) -> Book:
         )
         page.lines = _build_lines(page.index, raw.text_items or [])
         page.lines = _reading_order(page.lines, page.width)
+        page.hints = _hints(raw.blocks or [])
         page.empty = not page.lines
         pages.append(page)
 
     return Book(pages=pages, meta={"source": str(path), "pages": len(pages)})
+
+
+def _hints(blocks: list) -> list[dict]:
+    hints = []
+    for block in blocks:
+        if block.kind not in ("table", "figure"):
+            continue
+        box = block.bbox
+        hints.append(
+            {
+                "kind": block.kind,
+                "bbox": (float(box.x), float(box.y), float(box.width), float(box.height)),
+                "text": (block.text or "").strip(),
+                "rows": len(block.rows or []) if block.kind == "table" else 0,
+                "cells": [
+                    [cell.text for cell in row] for row in (block.rows or [])[:4]
+                ]
+                if block.kind == "table"
+                else [],
+            }
+        )
+    return hints
 
 
 def _build_lines(page_index: int, items: list) -> list[Line]:
@@ -101,6 +126,8 @@ def _line(page_index: int, order: int, words: list) -> Line:
     height = max((w.font_height or 10.0) for w in words)
     bold_chars = sum(len(w.text) for w in words if BOLD.search(w.font_name or ""))
     italic_chars = sum(len(w.text) for w in words if ITALIC.search(w.font_name or ""))
+    mono_chars = sum(len(w.text) for w in words if MONO.search(w.font_name or ""))
+    math_chars = sum(len(w.text) for w in words if MATH.search(w.font_name or ""))
 
     return Line(
         id=f"L{page_index:04d}_{order:03d}",
@@ -113,6 +140,8 @@ def _line(page_index: int, order: int, words: list) -> Line:
         size=round(height, 1),
         bold=bold_chars * 2 > len(text),
         italic=italic_chars * 2 > len(text),
+        mono=mono_chars * 2 > len(text),
+        math=math_chars * 2 > len(text),
     )
 
 

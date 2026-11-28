@@ -20,6 +20,8 @@ class Line:
     size: float
     bold: bool = False
     italic: bool = False
+    mono: bool = False
+    math: bool = False
     role: str = "content"
 
     @property
@@ -54,6 +56,7 @@ class Page:
     height: float
     lines: list[Line] = field(default_factory=list)
     blocks: list[Block] = field(default_factory=list)
+    hints: list[dict] = field(default_factory=list)
     label: str | None = None
     label_value: int | None = None
     kind: str = "content"

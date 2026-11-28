@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from statistics import median
 
-from airbook import furniture, parse_book
+from airbook import blocks, furniture, parse_book
 
 PAGE_NUMBER = re.compile(r"^[0-9ivxlcdm]+$", re.IGNORECASE)
 
@@ -77,6 +77,21 @@ def cmd_furniture(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_blocks(args: argparse.Namespace) -> int:
+    started = time.time()
+    book = parse_book(args.pdf, ocr=args.ocr)
+    furniture(book)
+    stats = blocks(book)
+    seconds = time.time() - started
+
+    headings = [(block.page, block.level, block.text[:50]) for page in book.pages for block in page.blocks if block.kind == "heading"]
+    print(f"file       {Path(args.pdf).name}")
+    print(f"blocks     {stats['blocks']}  {stats['kinds']}")
+    print(f"headings   {stats['headings']}  sample {[(h[0], h[2]) for h in headings[:4]]}")
+    print(f"seconds    {seconds:.2f}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="airbook")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -90,6 +105,11 @@ def main() -> int:
     f.add_argument("pdf")
     f.add_argument("--ocr", action="store_true")
     f.set_defaults(func=cmd_furniture)
+
+    b = sub.add_parser("blocks", help="build paragraphs, headings and other blocks")
+    b.add_argument("pdf")
+    b.add_argument("--ocr", action="store_true")
+    b.set_defaults(func=cmd_blocks)
 
     args = parser.parse_args()
     return args.func(args)
