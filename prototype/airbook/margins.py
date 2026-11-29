@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .measure import is_number, label_value, roman_value
+from .measure import label_value
 from .model import Document, Line, Page, Typography
 
 LONG_LINE = 20
@@ -124,17 +124,17 @@ def _touches_body(page: Page, line: Line) -> bool:
 
 
 def _slot_key(page: Page, line: Line, body_size: float) -> tuple:
-    """Kept for reports: a readable slot name for one line."""
-    return ("top" if line.y < page.height * 0.5 else "bottom", _align(line, page))
+    """Top or bottom, alignment, and style. Text never joins a slot.
 
-
-def _slots(doc: Document) -> dict[tuple, dict]:
-    """Group marginal lines by slot, then measure how often each slot is filled.
-
-    Style is part of the slot so a bold running head is never merged with a
+    Style is part of the key so a bold running head is never merged with a
     lighter folio. Position is bucketed once per side, because a centred head
     whose text changes length still starts within the same part of the page.
     """
+    return ("top" if line.y < page.height * 0.5 else "bottom", _align(line, page), _style(line, body_size))
+
+
+def _slots(doc: Document) -> dict[tuple, dict]:
+    """Group marginal lines by slot, then measure how often each slot is filled."""
     pages = [page for page in doc.pages if page.kind not in SKIP_KINDS]
     if not pages:
         return {}
@@ -175,11 +175,6 @@ def _align(line: Line, page: Page) -> str:
     return "centre"
 
 
-def _slot_key(page: Page, line: Line, body_size: float) -> tuple:
-    """Top or bottom, alignment, and style. The same key the report prints."""
-    return ("top" if line.y < page.height * 0.5 else "bottom", _align(line, page), _style(line, body_size))
-
-
 def _sequence(texts: dict[int, str]) -> bool:
     """True when the slot's values step with the page order, which means page numbers.
 
@@ -214,10 +209,6 @@ def _role(doc: Document, page: Page, line: Line, slots: dict[tuple, dict]) -> st
     if slot["coverage"] >= RUNNING_HEAD_COVERAGE:
         return "header" if line.y < page.height * 0.5 else "footer"
     return "content"
-
-def _bare_number(text: str) -> bool:
-    stripped = text.strip()
-    return is_number(stripped) or roman_value(stripped) is not None
 
 
 # ------------------------------------------------------------------ labels
