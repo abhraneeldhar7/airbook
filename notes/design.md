@@ -1,316 +1,261 @@
 # airbook engine, current flow
 
-What the code does today, step by step, with the exact rules and thresholds as written.
+What the code does today, stage by stage.
 
-Entry point: `prototype\.venv\Scripts\python.exe prototype\build.py build <pdf> [-o <dir>] [--ocr]`
-
-```python
-book = parse_book(pdf, ocr)
-furniture(book)
-blocks(book)
-structure(book)
-compose(book)
-labels(book)
-write(book, out)
-```
-
-One process, one `Book` object in memory, mutated in place. Nothing touches disk until `write`.
-
----
-
-## Records (`prototype/airbook/book.py`)
+Entry point:
 
 ```
-Book      pages[], sections[], toc[], assets[], meta{}
-Page      index, source_page, width, height, lines[], blocks[], hints[], label, label_value, kind, empty
-Line      id, page, text, x, y, w, h, size, bold, italic, mono, math, role
-Block     id, page, kind, text, bbox, lines[], level, size, bold, role, pages[], section, marks[], asset
-Section   id, title, level, blocks[], first_page, last_page, parent, role, read_default, confidence
+python -m airbook build <pdf> [-o <dir>] [--ocr auto|always|never]
+python -m airbook report <pdf> [--pages 1-12]
+python -m airbook eval
+python -m airbook clear <pdf>
 ```
 
-Values actually produced:
-
 ```
-line.role     content, number, header, footer
-block.kind    paragraph, heading, quote, list_item, note, caption, code, formula, figure, table
-block.role    content, furniture
-section.role  main, front_matter, back_matter, reference, artifact
-page.kind     title, copyright, toc, dedication_epigraph, divider, section_start, content, blank
-```
-
----
-
-## Step 1, parse (`parse.py`)
-
-liteparse is called once:
-
-```
-ocr_enabled=ocr, extract_blocks=True, extract_text_metadata=True,
-extract_images=False, output_format=json, quiet=True
+doc = ingest.parse_pdf(pdf)        stage 1, the only slow stage, saved to cache
+doc = probe.identity_candidates()  stage 0, title and author from the container
+ingest.attach_blocks(doc)          tables read by liteparse become blocks
+pages.run(doc)                     stage 2, one kind per page
+margins.run(doc)                   stage 3, typography and marginalia
+margins.apply_labels(doc)          printed page labels
+blocks.run(doc)                    stage 4, reading order, blocks, headings
+flow.run(doc)                      stage 5, stitching and sections
+outline.run(doc)                   outline as evidence, then the toc
+assets.run(doc, out)               stage 6, cover and figures written next to the json
+write.run(doc, out)                stage 7, book.json and book.md
 ```
 
-Per page:
-
-1. `Page` is created with a 0 based `index` and the 1 based `source_page`.
-2. Words become lines:
-   - items sorted by `(round(y, 1), x)`
-   - an item joins the previous line when `abs(y - line_y) <= 3.0`
-   - a space is inserted between words when the gap exceeds `0.15 * font_height`
-3. A row splits into separate lines when one gap exceeds `max(8.0, 3.0 * median positive gap)`.
-4. Line facts:
-   - `size` is the **max** `font_height` on the line. liteparse reports `font_size` as `1.0`
-     everywhere, so it is never used.
-   - `bold`, `italic`, `mono`, `math` are true when more than half the characters come from a font
-     name matching those patterns.
-5. Reading order, via `_columns()`:
-   - multi column requires all of: at least 8 lines, two x clusters each holding at least
-     `max(3, 20%)` of the lines, cluster starts 40 pt apart or more, at least `max(4, 15%)` lines
-     per side, at most 10% of left lines crossing the right cluster start, at least 25% of the
-     characters per side, median line width at least 25% of page width on both sides, and at least
-     30% vertical overlap between the sides.
-   - when multi column: order by band, then column, then y. A line wider than 55% of the page
-     starts a new band and separates columns above and below it.
-   - otherwise: sort by `(y, x)`.
-6. `hints` keeps only the parser's `table` and `figure` blocks: bbox, text, row count, and up to 4
-   rows of cell text.
-7. `page.empty = not lines`.
-
-Reference file: 182 pages, 6119 lines, 4 empty pages, 0 multi column pages.
+Records are plain dataclasses in `model.py`. Pages are 1-based and coordinates are
+points with a top-left origin.
 
 ---
 
-## Step 2, furniture (`furniture.py`)
+## Cache (`write.cache_dir`)
 
-Whole book, counting only, no word lists. Stores `book.meta["typography"]`.
-
-1. **Typography**
-   - `body_size`: char weighted mode of `line.size` over lines with 20 or more characters
-   - `margin`: mode of `line.x` among body lines (within 12% of body size)
-   - `spacing`: mode of `round(gap)` between consecutive body lines on a page
-   - `band`: 5th percentile of per page body line tops, 95th percentile of per page body bottoms
-2. **Candidates**: lines above the band top minus 2, below the band bottom plus 2, or within 8 pt
-   of the page edge.
-3. Each candidate gets a `zone` (top or bottom half), an x `bucket` (20 pt) and a `norm`
-   (lowercased, digits to `#`, punctuation stripped). A line that is entirely digits or roman
-   numerals gets `norm = "#"` and one token; otherwise every digit run in the line becomes a
-   positional token.
-4. **Run detection**, run twice, once on even pages and once on odd pages:
-   - group by `(zone, bucket, norm)`, drop groups under 3
-   - split into runs of consecutive pages, tolerating gaps of up to 2 pages
-   - a run marks all its lines only when it spans **10 or more pages** with coverage **0.65 or
-     more**
-   - marked lines get role `number` if `norm == "#"`, else `header` or `footer` by zone
-5. **Page numbers** are found separately from the run rule. Candidates are grouped by
-   `(zone, norm)`. Every token position is tried: a run is kept when the value increases by exactly
-   the page step (`step <= 3`) for **3 or more** pages. Runs are ordered by standalone numbers
-   first, then by length, and the first assignment wins per page. The matched line is marked
-   `number` and the page gets `label` (printed text) and `label_value`.
-6. Every line gets its `role`, defaulting to `content`.
-7. `page.empty` when no content lines remain. `page.kind` becomes `divider` with 1 to 12 content
-   words, `empty` when empty, otherwise `content`.
-
-Reference file: 174 furniture lines, 173 labels (`i` to `xii`, then `1` to `164`), 4 empty, 3
-dividers. Technical file: 685 footer lines, with page numbers read from inside footers.
+The parse is saved under `<pdf folder>/.airbook-cache/<hash>/document.json`, with
+embedded images beside it. Every later stage runs against that file, so tuning
+never pays for OCR twice. `airbook clear <pdf>` drops it.
 
 ---
 
-## Step 3, blocks (`blocks.py`)
+## Stage 0, probe (`probe.py`)
 
-Per page, using `body`, `margin`, `spacing` from step 2.
-
-1. Furniture lines become kind `paragraph` with role `furniture`.
-2. Content lines are tagged in order, first match wins:
-   - `code` when mono
-   - `formula` when math font
-   - `heading` when `size >= body * 1.12`
-   - `note` when `size < 0.9 * body` and the line is in the bottom 40% of the page
-   - `caption` when short (80 chars or fewer, 75% text width or less) and starts with `Figure`,
-     `Fig.`, `Table`, `Plate`, `Illustration` or `Map`
-   - `heading` when short and all caps
-   - `heading` when short, bold, and there is a gap of `0.5 * spacing` above or the text is numbered
-     (`7.2.3 ...`)
-   - `heading` when short, with a gap above, numbered, and `size >= 0.95 * body`
-   - `quote` when `x >= margin + 2 * spacing - 1`
-   - `list_item` when it starts with `-`, `*`, a bullet, `1.` or `a)`
-   - otherwise `paragraph`
-3. Paragraph grouping: a new paragraph starts when `x >= margin + 0.5 * spacing`, or when the
-   previous line was shorter than 60% of text width and the new line starts at the margin. Lines
-   sharing a non paragraph tag merge into one block.
-4. A `quote` or `list_item` run of one line is demoted to `paragraph`.
-5. Block text joins its lines with spaces, dropping a hyphen when the next line starts lowercase.
-6. A block is italic marked only when every one of its lines is italic.
-7. Parser hints become blocks with their own bbox:
-   - `table` accepted when there are 2 or more rows, 2 or more cells per row, height at least
-     `1.5 * spacing`, width at least 25% of the page, and the cells do not read as flowing prose
-   - `figure` accepted when its area is between 4% and 95% of the page
-8. Blocks sorted by `(y, x)`, ids `b<page>_<n>`.
+Reads `/Info` and XMP through pypdf. Title and author come from the first source
+that has them, in order: info, xmp, filename. Filenames lose their URLs, hashes,
+years and edition markers. `aliases` holds the normalised spellings a page might
+print.
 
 ---
 
-## Step 4, structure (`structure.py`)
+## Stage 1, ingest (`ingest.py`)
 
-1. **Printed contents.** An entry is a content line shaped `title + space + number`, or a visual row
-   whose last line is a number and whose rest forms a title. A page becomes `toc` when it is in the
-   first `min(40, max(6, 10% of pages))`, has at least 4 unique title/page pairs, and those pairs
-   are at least half of its content lines. Headings on a `toc` page are demoted to `paragraph`.
-2. **Levels**: headings grouped by `round(size, 1)` alone, sorted largest first, assigned levels 1
-   to 4. A heading starting with a number takes `dot count + 1` instead, capped at 4.
-3. **Sections**, walking pages and blocks in order:
-   - a `toc` page becomes its own section titled `Contents`
-   - furniture blocks are skipped
-   - a heading opens a section, closing open sections with level `>=` its own, and records `parent`
-   - other blocks attach to the current section; content before the first heading creates an
-     untitled `s000`
-4. **TOC output**: sections with a title at level 3 or higher, with page and id.
-5. **Cross check** in `book.meta["toc_check"]`: printed titles matched to section titles, offsets
-   counted. Under 3 matches gives `insufficient`, 80% or more agreement gives
-   `pass offset=N matched=M`, otherwise `mismatch`.
+liteparse is called with `continue_on_page_error`, `ocr_failure_fatal=False`,
+`extract_blocks`, `extract_images`, `extract_text_metadata`, `include_complexity`,
+`extract_content_bounds`, `dpi=200`.
 
-Reference file: 25 sections, 1 contents page, `pass offset=0 matched=3`.
+Per page it keeps: text coverage, image coverage, largest image coverage, full
+page image flag, garbled flag, `needs_ocr` and its reasons, column count, figure
+coverage, content bounds, the PDF page label, and every line.
 
----
+Lines are built from text items:
 
-## Step 5, compose (`compose.py`)
+- items are sorted by baseline, then x; an item joins the previous line within
+  `3.0` points of its baseline
+- a baseline group splits into rows when a gap exceeds `max(8.0, 3.0 x median gap)`
+- a space is inserted between words when the gap exceeds `0.15 x font height`
+- `size` is the character weighted font height of the line, so one oversized
+  glyph cannot turn a page number into a heading
+- `bold` comes from the font name or a weight of 600 or more
+- `is_ocr` and `ocr_confidence` come from the text item confidence
 
-Joins paragraphs a page break split, walking each section's blocks in order. Two blocks merge when
-all hold:
-
-- both `paragraph`, both role `content`
-- different pages
-- previous text does not end in `.` `!` `?` `:` `;` `"` `'` `)` `]`
-- next text starts lowercase or with a digit, or starts with `-`, or its first word is in the
-  continuation list (`and`, `or`, `but`, `the`, `that` ... 34 words)
-
-On merge the trailing hyphen is dropped when the next character is lowercase, `pages` is unioned,
-bboxes united, and the absorbed block is removed from its page.
-
-Reference file: 105 merges.
+OCR policy. liteparse runs OCR on its own per page verdict. Pages it flags as
+`needs_ocr` get one more pass with OCR forced on, and that read is kept only when
+the page had no usable text before and the new text is readable. `--ocr never`
+disables both passes, `--ocr always` keeps the forced one.
 
 ---
 
-## Step 6, labels (`labels.py`)
+## Stage 2, pages (`pages.py`)
 
-Rules only. No model runs.
+One kind per page, first match wins:
 
-1. **Page kinds**, first match wins:
-   - `blank` when empty
-   - `toc` kept
-   - `title` for page index 0
-   - `copyright` when the page matches `isbn|copyright|published by|all rights reserved|printed in`
-     (plus the copyright sign) and has under 250 words
-   - `divider` with 12 words or fewer
-   - `section_start` when the page contains a heading
-   - otherwise `content`
-   - a `content` page directly after a `toc` page with under 60 words becomes
-     `dedication_epigraph`
-2. **Section roles**, first match wins:
-   - `artifact` when the first page is `toc`
-   - `reference` when the title matches `notes?|bibliograph|references?|works cited|further
-     reading|glossary` or the word `index`
-   - `back_matter` or `front_matter` by position when the first page is a `divider`
-   - `front_matter` when the first page is `title` or `copyright`
-   - `front_matter` or `back_matter` by position when the title matches
-     `contents|acknowledg|preface|foreword|introduction|about this edition|textual
-     notes|dedicat|epigraph`, split at 50% of the section list
-   - `front_matter` for the first section when within the first 10%
-   - otherwise `main`
-3. `read_default` is false when the first page is `title`, `copyright`, `toc` or `divider`, or the
-   role is `reference`, `artifact` or `back_matter`. Everything else is readable.
-4. `confidence` stays 1.0.
+| kind | signal |
+|---|---|
+| `blank` | blank phrase, or no lines and no content bounds, or a single stray word |
+| `cover` | first two pages, image coverage 0.55 or more, 30 words or fewer |
+| `title` | first two pages, contains the book's own title and author, set inside a narrow measure, no rights text |
+| `copyright` | first two pages, rights, ISBN, publisher, URL signals |
+| `toc` | within the first 60 percent, starts with "Contents", or dotted leaders, or trailing numbers on 40 percent of lines |
+| `title` | pages 3 to 4, same test as above |
+| `copyright` | within the first 12 percent, imprint signals, not set as paragraphs |
+| `content` | running text: long lines, dense words per line, no dotted leaders |
+| `title` | pages 3 to 4, printed title with author |
+| `dedication` | 60 words or fewer starting "To", "For", "In memory of" |
+| `epigraph` | a short quoted passage on one or two long lines |
+| `scan` | 60 words or fewer, needs OCR, under 2 percent text coverage |
+| `content` | everything else |
+
+A second title page repeating the first one becomes `front`.
 
 ---
 
-## Step 7, write (`write.py`)
+## Stage 3, margins (`margins.py`)
 
-1. **Figure assets.** Every `figure` block with role `content` has its page rendered once at 200
-   dpi. The block is cropped using the page point to pixel scale, with 4 pt padding, to
-   `assets/<book>/a<page>_<n>.png`. The block records its `asset` path. A caption is taken from the
-   next `caption` block when it is within the next two blocks. No other page is rendered.
-2. **JSON**, `<book>.json`:
-   - `schema`, `meta` (source, pages, toc_check, typography, engine)
-   - `pages` (index, source_page, width, height, label, label_value, kind, empty, block ids)
-   - `blocks` (kind, role, text, pages, section, level, bbox, asset, marks)
-   - `sections` (id, title, level, role, read_default, first_page, last_page, parent, block ids)
-   - `toc`, `assets`
-3. **Markdown**, `<book>.md`, debug view only:
-   - a section with `read_default = false` becomes one HTML comment
-   - readable sections print their heading, then each content block: code fenced, quotes prefixed,
-     formulas in `$$`, figures embedded from their asset, tables as `[table]`, text otherwise
-   - every block is preceded by `<!-- p<page> <kind> -->`
+Typography. Body size is the character weighted mode of line sizes. Leading is
+the mode of baseline gaps between body sized long lines only, so heading space
+cannot inflate it.
+
+A line is marginal when it sits outside the block of body text (above the first
+long line or below the last one) and is at least two line heights from it. Rows
+shared with another margin line are ignored, so a page number set beside a
+running head is judged against the text below it.
+
+Slots group marginal lines by side, by alignment (edge or centre) and by style
+(size relative to the body, bold, italic). Text never joins a slot, because page
+numbers change on every page.
+
+| role | rule |
+|---|---|
+| `number` | the slot's values are all numbers, at least three of them are distinct, and their steps follow the page order (step up to 4, restart allowed) |
+| `watermark` | coverage 0.70 or more and about 1.4 times the body size |
+| `header` / `footer` | coverage 0.15 or more |
+| `content` | everything else |
+
+Labels. The PDF's own `/PageLabels` wins because it is exact. Where it has none,
+the detected number becomes `label` and `label_value`.
+
+Removed lines stay on the page with their role, so the reader can show them again.
 
 ---
 
-## Tables
+## Stage 4, blocks (`blocks.py`)
 
-Tables are validated blocks with a bbox and empty text. Cell rows exist only in `page.hints` while
-processing and are not written. No table image is cropped.
+Reading order. Recursive XY-cut: split on the widest empty gutter that has at
+least three lines on each side and keeps 70 percent of the lines, then recurse.
+Otherwise sort by y then x.
+
+Paragraph groups. Walking the ordered lines, a new group starts when the gap to
+the previous line exceeds `1.35 x leading`, the size changes by more than 12
+percent, mono or math style changes, or the indent moves by more than 1.2 body
+sizes after a short line. A latestyled first line keeps taking wrapped heading
+lines while the style matches and the gap stays under `0.3 x leading`.
+
+Classification, first match wins:
+
+| kind | rule |
+|---|---|
+| `code` | 80 percent of lines are mono |
+| `formula` | 80 percent of lines use a math font |
+| `list_item` | one line with a bullet or a number marker |
+| `caption` | 120 characters or fewer, starts with Figure, Table, Plate and so on |
+| `heading` | 14 words or fewer, 80 characters or fewer, at most 2 lines, styled larger, bold or all caps, and not ending like a sentence |
+| `quote` | 2 or more lines, all italic, over 120 characters |
+| `paragraph` | everything else |
+
+Wrapped headings. Two heading blocks on consecutive baselines with the same size
+and no closing punctuation are joined into one heading.
+
+Display blocks. Three or more headings in a row are a contents or display block,
+not three chapters.
+
+Tables read by liteparse are kept in place using character offsets, and their
+cells are serialised.
+
+---
+
+## Stage 5, flow (`flow.py`)
+
+Stitching. A paragraph whose text does not end a sentence and which is followed
+on the next page by a lowercase start is joined into one block and tagged with
+every page it covers. A hyphen at a line end is repaired: `enthusi-` plus `asm`
+becomes `enthusiasm`, unless the piece before the hyphen is shorter than four
+letters or a known prefix, in which case the hyphen is kept.
+
+Repeated headings. A heading printed more than three times is a running head, so
+it becomes a paragraph on body pages.
+
+Sections. A section starts at a heading on a body page whose kind is `content`.
+A page is never a section. Front matter runs from page 1 to the page before the
+first chapter.
+
+---
+
+## Stage 6, outline (`outline.py`)
+
+Outline entries are exact evidence.
+
+- a section whose title matches an outline title takes its depth
+- a section with no title of its own takes the title of the nearest outline
+  chapter that starts within two pages of it
+- titles already found on the page are never overwritten
+
+The reading list (`toc`) is every readable section with its page and printed
+label.
+
+---
+
+## Stage 7, assets (`assets.py`)
+
+The cover is written from the first page's embedded image when that image is
+clean, otherwise the page is rendered at 150 dpi.
+
+A figure is an embedded image between 2 and 90 percent of the page area, not
+repeated more than twice, and not the cover. Pages that hold figures are
+rendered once. Every block overlaps the figure it belongs to and carries its path.
+
+---
+
+## Stage 8, write (`write.py`)
+
+`book.json` holds: schema, source, title, author, aliases, manifest, pages (with
+kind, source, label and chrome text), blocks (with page span, section, kind,
+text, bbox, table rows, asset), sections, toc and assets.
+
+`book.md` is a debug view of the readable sections.
 
 ---
 
 ## Not implemented
 
-Stated so this document matches the code:
-
-- No probe stage. Encrypted or corrupt PDFs raise from liteparse.
-- No OCR support beyond passing the flag. No rotation, spread or orientation handling.
-- No PDF outline or structure tree reading.
-- No models, labeler, training script, evaluation script, golden set or tests.
-- No verse kind. No watermark detection. Inline emphasis only as whole block italic.
-- No `.airbook` container. Output is the JSON plus an `assets/` folder.
-- Figures come only from the parser's figure blocks. Embedded images it does not label are lost.
-
----
+- no main content classifier, so front matter and back matter stay readable
+- no printed contents page parsing or page number mapping
+- no region OCR for text inside an image
+- no watermark removal beyond role marking
+- no multi-column table reconstruction beyond liteparse cells
+- no verse, footnote tying, or inline emphasis
 
 ## Reference measurements
 
-`the_picture_of_dorian_gray.pdf`, 182 pages, about 1.0 s:
+| book | pages | sections | notes |
+|---|---|---|---|
+| Dune | 579 | 37 | cover, toc, title, epigraph found, 3 pages OCR |
+| UX101 | 164 | 254 | 120 page numbers, 33 figures, 0 outline |
+| Dorian Gray | 182 | 21 | 173 page numbers detected |
+| The Joy of UX | 66 | 68 | 54 running heads, outline covers 38 sections |
+| Don't Make Me Think | 258 | 141 | 109 outline levels |
+| C++ For Dummies | 431 | 425 | 477 outline levels |
+| Project Hail Mary | 523 | 29 | title pages on scans |
 
-```
-lines            6119, 4 empty pages, 0 multi-column pages
-typography       size 10.8, margin 158.6, spacing 14.0, band (146, 647)
-furniture        174 lines
-labels           173 pages, i..xii then 1..164
-dividers         3
-blocks           1453 (31 heading, 1395 paragraph, 15 quote, 12 note)
-sections         25 (5 front_matter, 1 artifact, 3 reference, 14 main, 2 back_matter)
-contents check   pass offset=0 matched=3
-merges           105
-assets           0
-```
-
-`Hands-On_Machine_Learning_...pdf`, 851 pages, about 7 s:
-
-```
-lines            26500, 18 empty pages
-typography       size 10.5, margin 72.0, spacing 13.0
-furniture        685 lines, page numbers read from inside footers
-labels           685 pages
-blocks           11168 (732 heading, 7773 paragraph, 1068 code, 457 quote, 429 note,
-                         301 figure, 203 caption, 125 list_item, 60 table, 20 formula)
-sections         631
-contents check   pass offset=0 matched=311
-```
-
-`e-Commerce Website Creation- Step by Step Guide.pdf`, 7 pages:
-
-```
-sections         12 (2 front_matter, 10 main)
-assets           5 cropped figures
-```
-
----
+`python -m airbook eval` checks the hand labelled pages in `tests/labels.json`
+and prints these numbers.
 
 ## Files
 
 ```
-prototype/build.py             cli: parse, furniture, blocks, structure, build
-prototype/viewer.py            debug html, page image beside blocks
-prototype/airbook/book.py      records
-prototype/airbook/parse.py     step 1
-prototype/airbook/furniture.py step 2
-prototype/airbook/blocks.py    step 3
-prototype/airbook/structure.py step 4
-prototype/airbook/compose.py   step 5
-prototype/airbook/labels.py    step 6
-prototype/airbook/write.py     step 7
+prototype/airbook/model.py    records shared by every stage
+prototype/airbook/measure.py  text measurements and normalisation
+prototype/airbook/probe.py    stage 0
+prototype/airbook/ingest.py   stage 1
+prototype/airbook/pages.py    stage 2
+prototype/airbook/margins.py  stage 3
+prototype/airbook/blocks.py   stage 4
+prototype/airbook/flow.py     stage 5
+prototype/airbook/outline.py  stage 6
+prototype/airbook/assets.py   stage 7
+prototype/airbook/write.py    stage 8
+prototype/airbook/clean.py    text joining and dehyphenation
+prototype/airbook/pipeline.py stage order
+prototype/airbook/__main__.py command line
+prototype/airbook/eval.py     labelled page check
+prototype/tests/labels.json   the labels
 ```

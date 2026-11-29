@@ -16,11 +16,14 @@ LABELS = Path(__file__).resolve().parent.parent / "tests" / "labels.json"
 
 def main() -> int:
     labels = json.loads(LABELS.read_text(encoding="utf-8"))
+    directory = Path(labels["dir"])
+    if not directory.is_absolute():
+        directory = LABELS.parent.parent / directory
     failures = 0
     for book in labels["books"]:
-        path = Path(labels["dir"]) / book["file"]
+        path = directory / book["file"]
         if not path.exists():
-            print(f"skip      {book['file']} (not present)")
+            print(f"skip      {book['file'][:34]} (not present)")
             continue
         doc = pipeline.analyse(pipeline.load(path))
         by_number = {page.number: page.kind for page in doc.pages}

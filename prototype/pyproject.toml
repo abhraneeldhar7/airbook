@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airbook"
-version = "0.1.0"
-description = "PDF to reflowable book container"
+version = "0.2.0"
+description = "PDF to a structured, reflowable book"
 requires-python = ">=3.11"
 dependencies = [
     "liteparse>=2.21",
-    "pillow>=10",
+    "pypdf>=5",
 ]
 
 [tool.setuptools]

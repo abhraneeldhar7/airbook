@@ -1,48 +1,58 @@
 # airbook prototype
 
-PDF to a reflowable book container. Born-digital PDFs with a real text layer only.
-No OCR, no encrypted files, no renderer.
+PDF to a structured, reflowable book for a mobile reader.
+
+Desktop Python preprocessing. It reads a PDF, decides what each page is, removes
+running heads and page numbers, rebuilds paragraphs and headings, and writes
+`book.json` plus an `assets/` folder that a reader app can import.
 
 ## Run
 
+Run from `prototype/`, which is where the package lives.
+
 ```powershell
 cd prototype
-.\.venv\Scripts\python -m airbook convert test_pdf\the_picture_of_dorian_gray.pdf -o out\dorian.airbook
-.\.venv\Scripts\python -m airbook dump out\dorian.airbook              # manifest and section list
-.\.venv\Scripts\python -m airbook dump out\dorian.airbook --section 5  # one section as blocks
-.\.venv\Scripts\python -m airbook dump out\dorian.airbook --md         # plain reading order, for checking
+.\.venv\Scripts\python -m airbook build "test_pdf\Dune by Frank Herbert.pdf"
+.\.venv\Scripts\python -m airbook report "test_pdf\UX101 2nd edition.pdf" --pages 1-12
+.\.venv\Scripts\python -m airbook eval
+.\.venv\Scripts\python -m airbook clear "test_pdf\Dune by Frank Herbert.pdf"
 ```
+
+The parse is cached beside the PDF in `.airbook-cache`, so every run after the
+first is fast. `clear` drops it. Add `--ocr never` to skip OCR entirely.
 
 ## Stages
 
 | Module | Does |
 |---|---|
-| `extract.py` | PDF to evidence: lines with position and size, images, outline, page labels |
-| `measure.py` | Measures the book: body size, leading, indent, columns, how far a folio sits from text |
-| `pages.py` | Order lines into blocks, mark running heads and folios, recover printed page numbers |
-| `assets.py` | Crop figures from the source PDF |
-| `read.py` | Blocks to typed blocks: heading, p, verse, figure, folio. Paragraphs, page-break joins |
-| `sections.py` | Chapters and front, body, back matter |
-| `container.py` | Write and read `.airbook` |
+| `probe.py` | title, author, outline and page labels from the PDF container |
+| `ingest.py` | liteparse parse to lines, with liteparse's own OCR verdict |
+| `pages.py` | one kind per page: cover, title, copyright, toc, blank, dedication, epigraph, scan, content |
+| `margins.py` | body typography, running heads and page numbers learned per document |
+| `blocks.py` | reading order, paragraph runs, headings, tables |
+| `flow.py` | paragraphs stitched across page breaks, chapters, sections |
+| `outline.py` | outline as evidence, then the reading list |
+| `assets.py` | cover and figures written beside the book |
+| `write.py` | `book.json` and a debug `book.md` |
 
-Nothing hardcodes absolute sizes. Stage 2 measures the book, and later stages use
-those numbers, which is what keeps the parser honest across different layouts.
+Nothing hardcodes a paper size, a font size or a book name. Stage 3 measures the
+book and every later stage uses those numbers.
 
-## Container
+## Output
 
 ```
-book.airbook         zip
-  manifest.json      schema, source hash, meta, pagination, toc, section index
-  sections/NNNN.json sections with typed blocks
-  assets/*.png
+out/<book>/
+  book.json     the product: pages, blocks, sections, toc, assets
+  book.md       debug view of the readable sections
+  assets/       cover and figure images
 ```
+
+See [notes/design.md](../notes/design.md) for the exact rules of every stage.
 
 ## Known limits
 
-- Hyphen handling is heuristic. A word split at a line end merges, but a compound
-  like "West-End" split across lines becomes "WestEnd", and a compound that ends
-  a line can lose a space. Rare, and marked for a later pass.
-- Verse detection only applies to whole blocks; single lines of poetry that wrap
-  are read as prose.
-- Nested lists, footnotes and tables are not distinguished yet.
-- No ToC resolution yet. Printed numbers are recovered, but nothing links to them.
+- Front matter and back matter are readable by default. There is no main content
+  classifier yet, by design.
+- Text drawn inside an image is not read unless OCR reads the whole page.
+- A hyphenated word broken at a line end is always joined, even for a genuine
+  compound that happens to split there.
