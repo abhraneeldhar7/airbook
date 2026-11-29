@@ -88,25 +88,6 @@ def identity_candidates(facts: Facts, source: str) -> Identity:
     return Identity(title=title, author=author, aliases=aliases(title), sources=sources)
 
 
-def title_on_page(doc, page) -> str:
-    """Title text as the page prints it, when a title page lays it out in parts.
-
-    A cover often stacks the title over a subtitle over the author. Corpus titles
-    are exact but may be truncated by whatever wrote them, so a page that
-    contains the metadata title is read again for its printed form.
-    """
-    text = " ".join(line.text for line in page.lines).strip()
-    if not text:
-        return ""
-    known = [alnum(word) for word in doc.identity.title.split() if len(alnum(word)) >= 3]
-    if not known:
-        return ""
-    joined = alnum(text)
-    if not all(word in joined for word in known):
-        return ""
-    return text
-
-
 def _xmp_names(xmp: str) -> tuple[str, str]:
     title = XMP_TITLE.search(xmp or "")
     author = XMP_CREATOR.search(xmp or "")

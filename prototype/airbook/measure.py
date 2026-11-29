@@ -36,10 +36,6 @@ def is_number(text: str) -> bool:
     return bool(NUMBER.match(text.strip()))
 
 
-def is_roman(text: str) -> bool:
-    return bool(ROMAN.match(text.strip()))
-
-
 def roman_value(text: str) -> int | None:
     """Value of a roman numeral, or None when it is not one."""
     text = text.strip().lower()

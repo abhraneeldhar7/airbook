@@ -5,15 +5,11 @@
 *.djvu
 *.azw3
 
-# Generated output and caches, all inside prototype/
-prototype/out/*
-prototype/output/
-prototype/data/raw/
+# Generated output and parsed caches stay local
+prototype/out/
+prototype/.airbook-cache/
+prototype/test_pdf/.airbook-cache/
 *.airbook
-
-# Labels and golden files are the only irreplaceable data. Keep them tracked.
-!prototype/data/labels/
-!prototype/data/golden/
 
 # Environment
 prototype/.venv/
@@ -35,8 +31,6 @@ models/*.onnx
 models/*.pkl
 models/*.bin
 models/*.safetensors
-prototype/models/*.onnx
-prototype/models/*.pkl
 
 # Editors and OS
 .vscode/
@@ -45,11 +39,3 @@ prototype/models/*.pkl
 Thumbs.db
 desktop.ini
 *.log
-# Generated output, parsed caches and model weights stay local
-prototype/out/
-prototype/.airbook-cache/
-prototype/test_pdf/.airbook-cache/
-*.airbook
-
-# Labels are the only irreplaceable test data. Keep them tracked.
-!prototype/tests/labels.json
