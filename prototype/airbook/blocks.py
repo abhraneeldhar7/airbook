@@ -1,193 +1,295 @@
-"""Step 3: lines to blocks.
+"""Stage 4: reading order, blocks and heading candidates.
 
-The parser under splits paragraphs and invents block kinds, so paragraphs, headings, code and notes
-are rebuilt here from indentation, size and spacing. Lines marked as furniture keep their own role.
+Lines are grouped into paragraph runs first, then each run is classified.
+A heading needs more than a larger font: it must be short, isolated, styled
+differently from the body around it, and not one of a stack of similar lines,
+which is exactly what a contents page looks like.
+
+Headings keep their style signature so that wrapped heading lines can be joined
+before sections are cut.
 """
 
 from __future__ import annotations
 
-import re
-from collections import Counter
+from .measure import digit_ratio, words
+from .model import Block, Document, Line, Page, Typography
 
-from .book import Block, Book, Line, Page
-
-LIST_MARKER = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)]|[a-zA-Z][.)])\s+\S")
-CAPTION = re.compile(r"^(?:Figure|Fig\.|Table|Plate|Illustration|Map)\s", re.IGNORECASE)
-TERMINAL = ".!?:;"
-
-
-def run(book: Book) -> dict:
-    typography = book.meta.get("typography") or {}
-    body = typography.get("body_size") or 10.0
-    margin = typography.get("margin") or 0.0
-    spacing = typography.get("spacing") or body * 1.2
-
-    for page in book.pages:
-        page.blocks = _blocks_for(page, body, margin, spacing)
-
-    counts: Counter[str] = Counter()
-    for page in book.pages:
-        for block in page.blocks:
-            counts[block.kind] += 1
-    return {
-        "blocks": sum(counts.values()),
-        "kinds": dict(counts),
-        "headings": counts.get("heading", 0),
-        "paragraphs": counts.get("paragraph", 0),
-    }
+GAP_FACTOR = 1.45
+INDENT_FACTOR = 1.2
+STYLE_GAP = 0.12
+HEADING_MAX_WORDS = 14
+HEADING_MAX_LINES = 2
+HEADING_MAX_CHARS = 80
+HEADING_SIZE_RATIO = 1.12
+CAPTION_PREFIX = ("figure", "fig.", "table", "plate", "illustration", "map", "chart", "exhibit")
+LIST_MARKERS = ("-", "*", "•", "·", "▪", "◦", "→")
+MONO_RATIO = 0.8
+QUOTE_MIN_LINES = 2
+DISPLAY_RUN = 3
+MIN_COLUMN_LINES = 3
+COLUMN_KEEP_RATIO = 0.7
 
 
-def _blocks_for(page: Page, body: float, margin: float, spacing: float) -> list[Block]:
-    blocks: list[Block] = []
-    content = [line for line in page.lines if line.role == "content"]
-    text_width = max((line.right for line in content), default=page.width) - margin
-
-    furniture = [line for line in page.lines if line.role != "content"]
-    for line in furniture:
-        blocks.append(_block(page, line, "paragraph", line.text, "furniture", [line]))
-
-    runs: list[tuple[str, list[Line]]] = []
-    previous: Line | None = None
-    for line in content:
-        tag = _tag(line, previous, page, body, margin, spacing, text_width)
-        previous = line
-        if tag == "paragraph" and runs and runs[-1][0] == "paragraph":
-            above = runs[-1][1][-1]
-            new = line.x >= margin + 0.5 * spacing
-            if not new and above.w < 0.6 * text_width:
-                new = abs(line.x - margin) < 2.0
-            if new:
-                runs.append((tag, [line]))
-            else:
-                runs[-1][1].append(line)
-        elif runs and runs[-1][0] == tag:
-            runs[-1][1].append(line)
-        else:
-            runs.append((tag, [line]))
-
-    runs = [
-        (tag, lines) if not (tag in ("quote", "list_item") and len(lines) < 2) else ("paragraph", lines)
-        for tag, lines in runs
-    ]
-
-    for tag, lines in runs:
-        text = _join(lines)
-        blocks.append(_block(page, lines[0], tag, text, "content", lines))
-
-    for hint in page.hints:
-        x, y, width, height = hint["bbox"]
-        if hint["kind"] == "table":
-            cells = hint.get("cells") or []
-            rows_ok = len(cells) >= 2 and all(len(row) >= 2 for row in cells)
-            if not rows_ok or height < 1.5 * spacing or width < 0.25 * page.width:
-                continue
-            if _cell_text_flows(cells):
-                continue
-        if hint["kind"] == "figure" and not (0.04 <= width * height / (page.width * page.height) <= 0.95):
+def run(doc: Document) -> None:
+    """Rebuild text blocks from lines. Tables read by the parser stay in flow."""
+    page_blocks: dict[int, list[Block]] = {page.number: [] for page in doc.pages}
+    for block in doc.blocks:
+        if block.kind == "table":
+            page_blocks[block.page].append(block)
+    for page in doc.pages:
+        if page.kind == "blank":
+            page.lines = []
             continue
-        blocks.append(
-            Block(
-                id=f"b{page.index:04d}_h{len(blocks):02d}",
-                page=page.index,
-                kind=hint["kind"],
-                text=hint["text"],
-                bbox=(x, y, x + width, y + height),
-                lines=[],
-                role="content",
-                pages=[page.index],
-            )
+        content = [line for line in page.lines if line.role == "content"]
+        if not content:
+            continue
+        for group in _groups(content, reading_order(content, page), doc.typography):
+            block = _block(page, group, doc.typography)
+            if block.text:
+                page_blocks[page.number].append(block)
+    doc.blocks = _in_order(doc, page_blocks)
+    _join_wrapped_headings(doc)
+    _mark_display(doc.blocks)
+
+
+def _in_order(doc: Document, page_blocks: dict[int, list[Block]]) -> list[Block]:
+    ordered: list[Block] = []
+    for page in doc.pages:
+        blocks = page_blocks[page.number]
+        if any(block.kind == "table" for block in blocks):
+            content = [line for line in page.lines if line.role == "content"]
+            position = {id(line): index for index, line in enumerate(reading_order(content, page))}
+            blocks.sort(key=lambda block: _position(page, block, position))
+        else:
+            blocks.sort(key=lambda block: (block.y, block.x))
+        ordered.extend(blocks)
+    for index, block in enumerate(ordered):
+        block.id = f"b{index}"
+    return ordered
+
+
+def _position(page: Page, block: Block, position: dict[int, int]) -> int:
+    """Reading order index of the first line that falls inside the block."""
+    best = len(position)
+    for line in page.lines:
+        if block.y - 1 <= line.y <= block.y + block.h + 1:
+            best = min(best, position.get(id(line), best))
+    return best
+
+
+# ------------------------------------------------------------------ reading order
+
+
+def reading_order(lines: list[Line], page: Page) -> list[Line]:
+    """Recursive XY-cut on line boxes, then top to bottom."""
+    if len(lines) < 4:
+        return sorted(lines, key=lambda line: (line.y, line.x))
+    columns = _cut_vertical(lines, page)
+    if columns is None:
+        return sorted(lines, key=lambda line: (line.y, line.x))
+    ordered: list[Line] = []
+    for column in columns:
+        ordered.extend(reading_order(column, page))
+    return ordered
+
+
+def _cut_vertical(lines: list[Line], page: Page) -> list[list[Line]] | None:
+    """Split on the widest empty gutter that has real content on both sides."""
+    bins = 24
+    width = page.width / bins
+    filled = [0] * bins
+    for line in lines:
+        for index in range(max(0, int(line.x / width)), min(bins - 1, int(line.right / width)) + 1):
+            filled[index] += 1
+    gutter = _widest_gutter(filled, bins)
+    if gutter is None:
+        return None
+    start, end = gutter
+    left = [line for line in lines if line.right <= start * width + 2]
+    right = [line for line in lines if line.x >= end * width - 2]
+    if len(left) < MIN_COLUMN_LINES or len(right) < MIN_COLUMN_LINES:
+        return None
+    if len(left) + len(right) < COLUMN_KEEP_RATIO * len(lines):
+        return None
+    return [left, right]
+
+
+def _widest_gutter(filled: list[int], bins: int) -> tuple[int, int] | None:
+    best: tuple[int, int] | None = None
+    start = None
+    for index, count in enumerate(filled):
+        if count == 0 and 2 <= index <= bins - 3:
+            start = index if start is None else start
+            continue
+        if start is not None:
+            if best is None or index - start > best[1] - best[0]:
+                best = (start, index)
+            start = None
+    return best
+
+
+# ------------------------------------------------------------------ grouping
+
+
+def _groups(content: list[Line], ordered: list[Line], typography: Typography) -> list[list[Line]]:
+    """Paragraph runs: break on a vertical gap, an indent change or a style change."""
+    gap_limit = GAP_FACTOR * typography.spacing
+    indent = typography.body_size * INDENT_FACTOR
+    size_gap = STYLE_GAP * max(typography.body_size, 1.0)
+    groups: list[list[Line]] = []
+    for line in ordered:
+        if not groups:
+            groups.append([line])
+            continue
+        previous = groups[-1][-1]
+        breaks = (
+            line.y - previous.bottom > gap_limit
+            or abs(line.size - previous.size) > size_gap
+            or line.mono != previous.mono
+            or line.math != previous.math
+            or (abs(line.x - previous.x) > indent and len(previous.text) < 45)
         )
-
-    blocks.sort(key=lambda block: (block.bbox[1], block.bbox[0]))
-    for index, block in enumerate(blocks):
-        block.id = f"b{page.index:04d}_{index:02d}"
-    return blocks
-
-
-NUMBERED = re.compile(r"^\d+(?:\.\d+)*\s+\S")
+        if breaks:
+            groups.append([line])
+        else:
+            groups[-1].append(line)
+    return groups
 
 
-def _tag(
-    line: Line,
-    previous: Line | None,
-    page: Page,
-    body: float,
-    margin: float,
-    spacing: float,
-    width: float,
-) -> str:
-    if line.mono:
+def _block(page: Page, group: list[Line], typography: Typography) -> Block:
+    text = _join(group)
+    return Block(
+        id="",
+        page=page.number,
+        kind=_classify(group, text, typography),
+        text=text,
+        x=min(line.x for line in group),
+        y=min(line.y for line in group),
+        w=max(line.right for line in group) - min(line.x for line in group),
+        h=max(line.bottom for line in group) - min(line.y for line in group),
+    )
+
+
+def _classify(group: list[Line], text: str, typography: Typography) -> str:
+    if not text:
+        return "paragraph"
+    if _ratio(group, "mono") >= MONO_RATIO:
         return "code"
-    if line.math:
+    if _ratio(group, "math") >= MONO_RATIO:
         return "formula"
-    if line.size >= body * 1.12:
-        return "heading"
-    if line.size < 0.9 * body and line.y > page.height * 0.6:
-        return "note"
-    short = 0 < len(line.text) <= 80 and line.w <= 0.75 * width
-    gap = previous is None or line.y - previous.bottom >= 0.5 * spacing
-    if short and CAPTION.match(line.text):
-        return "caption"
-    if short and line.text.isupper():
-        return "heading"
-    if short and line.bold and (gap or NUMBERED.match(line.text)):
-        return "heading"
-    if short and gap and NUMBERED.match(line.text) and line.size >= body * 0.95:
-        return "heading"
-    if line.x >= margin + 2 * spacing - 1:
-        return "quote"
-    if LIST_MARKER.match(line.text):
+    if _is_list(group):
         return "list_item"
+    if _is_caption(text):
+        return "caption"
+    if _is_heading(group, text, typography):
+        return "heading"
+    if _is_quote(group):
+        return "quote"
     return "paragraph"
 
 
-def _cell_text_flows(cells: list[list[str]]) -> bool:
-    """A table whose cells read as a sentence is really prose split on spaces."""
-    breaks = 0
-    pairs = 0
-    for row in cells:
-        for left, right in zip(row, row[1:]):
-            pairs += 1
-            if right[:1].islower() and not left.rstrip().endswith((".", ",", ";", ":")):
-                breaks += 1
-    return pairs > 0 and breaks / pairs >= 0.5
+def _ratio(group: list[Line], field: str) -> float:
+    return sum(1 for line in group if getattr(line, field)) / len(group)
 
 
-def _join(lines: list[Line]) -> str:
-    parts: list[str] = []
-    for line in lines:
-        text = line.text.strip()
-        if not text:
+def _is_list(group: list[Line]) -> bool:
+    if len(group) != 1:
+        return False
+    text = group[0].text.strip()
+    if text[:1] in LIST_MARKERS:
+        return True
+    head = text.split(" ", 1)[0]
+    return head[:1].isdigit() and head.endswith((".", ")"))
+
+
+def _is_caption(text: str) -> bool:
+    lowered = text.lower()
+    return len(text) <= 120 and any(lowered.startswith(prefix) for prefix in CAPTION_PREFIX)
+
+
+def _is_heading(group: list[Line], text: str, typography: Typography) -> bool:
+    count = len(words(text))
+    if not count or count > HEADING_MAX_WORDS or len(text) > HEADING_MAX_CHARS:
+        return False
+    if len(group) > HEADING_MAX_LINES or digit_ratio(text) > 0.25:
+        return False
+    size = max(line.size for line in group)
+    body = typography.body_size
+    caps = text.isupper() and any(char.isalpha() for char in text)
+    larger = body > 0 and size >= body * HEADING_SIZE_RATIO
+    bold = all(line.bold for line in group)
+    if not (larger or bold or caps):
+        return False
+    # A wrapped heading must not read like a sentence cut in half
+    if len(group) > 1:
+        return not _ends_sentence(group[-1].text.strip()) and not group[-1].text.strip()[:1].islower()
+    return not _ends_sentence(text) or larger
+
+
+def _ends_sentence(text: str) -> bool:
+    return text.endswith((".", "?", "!", ":", ";", ",", "-", "—"))
+
+
+def _is_quote(group: list[Line]) -> bool:
+    return len(group) >= QUOTE_MIN_LINES and all(line.italic for line in group)
+
+
+def _join(group: list[Line]) -> str:
+    return " ".join(line.text.strip() for line in group if line.text.strip())
+
+
+# ------------------------------------------------------------------ headings
+
+
+def _join_wrapped_headings(doc: Document) -> None:
+    """A heading printed over two lines is one heading, not a parent and a child.
+
+    The second line is styled like the first, follows with no extra gap, sits at
+    the same left edge, and does not close the headline like a sentence.
+    """
+    merged: list[Block] = []
+    for block in doc.blocks:
+        previous = merged[-1] if merged else None
+        if previous and _wrapped(previous, block):
+            previous.text = f"{previous.text} {block.text}".strip()
+            previous.h = max(previous.h, block.h)
             continue
-        if parts and parts[-1].endswith("-") and text[:1].islower():
-            parts[-1] = parts[-1][:-1]
-            parts.append(text)
+        merged.append(block)
+    for index, block in enumerate(merged):
+        block.id = f"b{index}"
+    doc.blocks = merged
+
+
+def _wrapped(previous: Block, block: Block) -> bool:
+    """A wrapped heading line sits on the next baseline of the same headline.
+
+    Centring is not a condition, because the two lines of a centred headline
+    rarely share the same left edge.
+    """
+    if previous.kind != "heading" or block.kind != "heading":
+        return False
+    if block.page != previous.page or block.y <= previous.y:
+        return False
+    if abs(block.h - previous.h) > 1.0:
+        return False
+    if block.y - (previous.y + previous.h) > 0.3 * previous.h:
+        return False
+    return not previous.text.rstrip().endswith((".", "?", "!", ":", ";"))
+
+
+def _mark_display(blocks: list[Block]) -> None:
+    """A stack of heading-like blocks is a contents page or a display block."""
+    run: list[Block] = []
+
+    def flush() -> None:
+        if len(run) >= DISPLAY_RUN:
+            for block in run:
+                block.kind = "display"
+        run.clear()
+
+    for block in blocks:
+        if block.kind == "heading":
+            run.append(block)
         else:
-            parts.append(text)
-    return " ".join(parts)
-
-
-def _block(page: Page, first: Line, kind: str, text: str, role: str, lines: list[Line]) -> Block:
-    if role == "furniture":
-        kind = "paragraph"
-    marks = []
-    if lines and all(line.italic for line in lines):
-        marks = [{"start": 0, "end": len(text), "kind": "italic"}]
-    return Block(
-        id=f"b{page.index:04d}_{len(lines):02d}",
-        page=page.index,
-        kind=kind,
-        text=text,
-        bbox=(
-            min(line.x for line in lines),
-            min(line.y for line in lines),
-            max(line.right for line in lines),
-            max(line.bottom for line in lines),
-        ),
-        lines=[line.id for line in lines],
-        role=role,
-        pages=[page.index],
-        marks=marks,
-        size=max(line.size for line in lines),
-        bold=all(line.bold for line in lines),
-    )
+            flush()
+    flush()

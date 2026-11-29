@@ -45,3 +45,11 @@ prototype/models/*.pkl
 Thumbs.db
 desktop.ini
 *.log
+# Generated output, parsed caches and model weights stay local
+prototype/out/
+prototype/.airbook-cache/
+prototype/test_pdf/.airbook-cache/
+*.airbook
+
+# Labels are the only irreplaceable test data. Keep them tracked.
+!prototype/tests/labels.json
