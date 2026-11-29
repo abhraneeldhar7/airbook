@@ -39,8 +39,8 @@ Notes:
 Parts till now (high to low priority):
 1. Files -> some stage where its operatable by code, for clutter remival, layout recognition, extraction etc -> organizing formatted content into distinct elements (not restricted to markdown). Deciding if img/complex thing needs to be cropped and preserved.
 2. Clutter recognition and removal. things that repeat on multiple pages, header footer page number, watermarks, etc.
-3. Main content yes/no classifier, for optional sections like acknowledgement, preface, etc.
-4. Use heading hierarchy to form dynamic TOC. Ignore original TOC (so figure out TOC sections and ignore, not optional)
+3. Use heading hierarchy to form dynamic TOC. Ignore original TOC (so figure out TOC sections and ignore, not optional)
+4. Main content yes/no classifier, for optional sections like acknowledgement, preface, etc.
 
 
 ---
