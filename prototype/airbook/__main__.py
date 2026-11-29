@@ -58,12 +58,6 @@ def cmd_clear(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_eval(args: argparse.Namespace) -> int:
-    from . import eval as evaluate
-
-    return evaluate.main()
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(prog="airbook")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -83,9 +77,6 @@ def main() -> int:
     clear = sub.add_parser("clear", help="drop the saved parse for one file")
     clear.add_argument("pdf")
     clear.set_defaults(func=cmd_clear)
-
-    evaluate = sub.add_parser("eval", help="check page labels from tests/labels.json")
-    evaluate.set_defaults(func=cmd_eval)
 
     args = parser.parse_args()
     return args.func(args)

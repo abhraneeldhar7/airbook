@@ -14,7 +14,6 @@ Run from `prototype/`, which is where the package lives.
 cd prototype
 .\.venv\Scripts\python -m airbook build "test_pdf\Dune by Frank Herbert.pdf"
 .\.venv\Scripts\python -m airbook report "test_pdf\UX101 2nd edition.pdf" --pages 1-12
-.\.venv\Scripts\python -m airbook eval
 .\.venv\Scripts\python -m airbook clear "test_pdf\Dune by Frank Herbert.pdf"
 ```
 

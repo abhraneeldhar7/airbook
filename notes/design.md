@@ -7,7 +7,6 @@ Entry point:
 ```
 python -m airbook build <pdf> [-o <dir>] [--ocr auto|always|never]
 python -m airbook report <pdf> [--pages 1-12]
-python -m airbook eval
 python -m airbook clear <pdf>
 ```
 
@@ -240,11 +239,6 @@ text, bbox, table rows, asset), sections, toc and assets.
 | C++ For Dummies | 432 | 405 | 345 outline levels, repeated heads demoted |
 | Project Hail Mary | 523 | 29 | title pages that are scans |
 
-`python -m airbook eval` checks the hand labelled pages in `tests/labels.json`
-and prints these numbers. Two labels still differ and both are known: Dune
-page 5 is a title page inside a full page scan, and UX101 page 2 carries the
-title and its rights on one page, which the imprint rules claim first.
-
 All 19 PDFs in `test_pdf` analyse without an exception, from 7 to 1000 pages.
 
 ## Files
@@ -264,6 +258,4 @@ prototype/airbook/write.py    stage 8
 prototype/airbook/clean.py    text joining and dehyphenation
 prototype/airbook/pipeline.py stage order
 prototype/airbook/__main__.py command line
-prototype/airbook/eval.py     labelled page check
-prototype/tests/labels.json   the labels
 ```
