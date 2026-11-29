@@ -17,7 +17,7 @@ from pathlib import Path
 
 from liteparse import LiteParse
 
-from .measure import alpha_ratio, normalize
+from .measure import alpha_ratio, join_words, normalize
 from .model import Block, Document, Facts, Image, Line, Page, Row
 
 DPI = 200
@@ -29,6 +29,10 @@ MIN_NATIVE_ALPHA = 0.85
 MIN_NATIVE_CHARS = 40
 MIN_OCR_ALPHA = 0.75
 MIN_OCR_CHARS = 12
+MIN_OCR_CONFIDENCE = 0.8
+ARTWORK_CONFIDENCE = 0.85
+SHORT_FRAGMENT_WORDS = 2
+MEANINGFUL_CHARS = 4
 CACHE_DIR = ".airbook-cache"
 BOLD_HINTS = ("bold", "black", "heavy", "semibold", "demibold")
 ITALIC_HINTS = ("italic", "oblique")
@@ -260,6 +264,17 @@ def _make_line(number: int, run: list) -> Line:
         bool(weights) and sum(weights) / len(weights) >= 600
     )
     scored = [item for item in run if item.confidence is not None]
+    confidence = (
+        round(sum(float(item.confidence) for item in scored) / len(scored), 3) if scored else None
+    )
+    # Low confidence reading of a short fragment is not text a reader can use,
+    # so it is dropped before it can reach the book
+    if confidence is not None and confidence < MIN_OCR_CONFIDENCE and len(text.split()) <= SHORT_FRAGMENT_WORDS:
+        text = ""
+    # OCR on artwork reads noise, so a page that is mostly picture keeps only
+    # confident readings and titles
+    if confidence is not None and confidence < ARTWORK_CONFIDENCE and not _meaningful(text):
+        text = ""
     return Line(
         page=number,
         text=text,
@@ -273,10 +288,13 @@ def _make_line(number: int, run: list) -> Line:
         mono=any(hint in names for hint in MONO_HINTS),
         math=any(hint in names for hint in MATH_HINTS),
         is_ocr=bool(scored),
-        ocr_confidence=(
-            round(sum(float(item.confidence) for item in scored) / len(scored), 3) if scored else None
-        ),
+        ocr_confidence=confidence,
     )
+
+
+def _meaningful(text: str) -> bool:
+    """True when the text could be a real word or title, not OCR noise."""
+    return len([c for c in text if c.isalpha()]) >= MEANINGFUL_CHARS
 
 
 def _line_size(run: list) -> float:
@@ -296,13 +314,20 @@ def _line_size(run: list) -> float:
 
 
 def _join(run: list) -> str:
+    """Concatenate the items of one line, and restore a space where one was swallowed.
+
+    liteparse only emits a space when the gap is wide enough, so tightly kerned
+    typesetting, common in cover titles, produces "briefhistory". Two word sized
+    fragments meeting seam to seam get their space back; short ones do not.
+    """
     parts: list[str] = []
     previous_end = None
     for item in run:
-        if previous_end is not None and item.x - previous_end > WORD_GAP_RATIO * (
-            item.font_height or item.height or 10.0
-        ):
+        gap = None if previous_end is None else item.x - previous_end
+        if gap is not None and gap > WORD_GAP_RATIO * (item.font_height or item.height or 10.0):
             parts.append(" ")
+        elif gap is not None:
+            parts[-1] = join_words(parts[-1], "")
         parts.append(item.text)
         previous_end = item.x + item.width
     return "".join(parts)

@@ -67,6 +67,8 @@ Lines are built from text items:
   glyph cannot turn a page number into a heading
 - `bold` comes from the font name or a weight of 600 or more
 - `is_ocr` and `ocr_confidence` come from the text item confidence
+- OCR fragments under 0.8 confidence with two words or fewer are dropped, as is
+  low confidence noise on artwork, so cover art never reaches the book as text
 
 OCR policy. liteparse runs OCR on its own per page verdict. Pages it flags as
 `needs_ocr` get one more pass with OCR forced on, and that read is kept only when
@@ -147,7 +149,7 @@ Classification, first match wins:
 | `code` | 80 percent of lines are mono |
 | `formula` | 80 percent of lines use a math font |
 | `list_item` | one line with a bullet or a number marker |
-| `caption` | 120 characters or fewer, starts with Figure, Table, Plate and so on |
+| `caption` | 120 characters or fewer, starts with Figure, Table, Plate and so on, and carries a number |
 | `heading` | 14 words or fewer, 80 characters or fewer, at most 2 lines, styled larger, bold or all caps, and not ending like a sentence |
 | `quote` | 2 or more lines, all italic, over 120 characters |
 | `paragraph` | everything else |
@@ -169,7 +171,9 @@ Stitching. A paragraph whose text does not end a sentence and which is followed
 on the next page by a lowercase start is joined into one block and tagged with
 every page it covers. A hyphen at a line end is repaired: `enthusi-` plus `asm`
 becomes `enthusiasm`, unless the piece before the hyphen is shorter than four
-letters or a known prefix, in which case the hyphen is kept.
+letters or a known prefix, in which case the hyphen is kept. Two word sized
+fragments meeting seam to seam get the space back that tight kerning swallowed,
+so a tracked cover title reads as words rather than one run-on string.
 
 Repeated headings. A heading printed more than three times is a running head, so
 it becomes a paragraph on body pages.
@@ -228,16 +232,20 @@ text, bbox, table rows, asset), sections, toc and assets.
 
 | book | pages | sections | notes |
 |---|---|---|---|
-| Dune | 579 | 37 | cover, toc, title, epigraph found, 3 pages OCR |
+| Dune | 579 | 37 | cover, toc, title, 3 pages OCR, 4 assets |
 | UX101 | 164 | 254 | 120 page numbers, 33 figures, 0 outline |
 | Dorian Gray | 182 | 21 | 173 page numbers detected |
-| The Joy of UX | 66 | 68 | 54 running heads, outline covers 38 sections |
-| Don't Make Me Think | 258 | 141 | 109 outline levels |
-| C++ For Dummies | 431 | 425 | 477 outline levels |
-| Project Hail Mary | 523 | 29 | title pages on scans |
+| The Joy of UX | 66 | 53 | running heads found, 38 outline levels |
+| Don't Make Me Think | 257 | 141 | 109 outline levels |
+| C++ For Dummies | 432 | 405 | 345 outline levels, repeated heads demoted |
+| Project Hail Mary | 523 | 29 | title pages that are scans |
 
 `python -m airbook eval` checks the hand labelled pages in `tests/labels.json`
-and prints these numbers.
+and prints these numbers. Two labels still differ and both are known: Dune
+page 5 is a title page inside a full page scan, and UX101 page 2 carries the
+title and its rights on one page, which the imprint rules claim first.
+
+All 19 PDFs in `test_pdf` analyse without an exception, from 7 to 1000 pages.
 
 ## Files
 

@@ -11,12 +11,12 @@ before sections are cut.
 
 from __future__ import annotations
 
+import re
+
 from . import clean
 from .measure import digit_ratio, normalize, words
 from .model import Block, Document, Line, Page, Typography
 
-GAP_FACTOR = 1.45
-# Body text is generous with vertical space: a real paragraph break is well over one leading
 PARAGRAPH_BREAK = 0.35
 INDENT_FACTOR = 1.2
 STYLE_GAP = 0.12
@@ -244,8 +244,11 @@ def _is_list(group: list[Line]) -> bool:
 
 
 def _is_caption(text: str) -> bool:
+    """A short line that labels a numbered figure or table, not a passing mention."""
     lowered = text.lower()
-    return len(text) <= 120 and any(lowered.startswith(prefix) for prefix in CAPTION_PREFIX)
+    if len(text) > 120 or not re.search(r"\d", text):
+        return False
+    return any(lowered.startswith(prefix) for prefix in CAPTION_PREFIX)
 
 
 def _is_heading(group: list[Line], text: str, typography: Typography) -> bool:

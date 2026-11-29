@@ -7,7 +7,7 @@ because dehyphenation has exactly two possible outcomes and one of them is known
 
 from __future__ import annotations
 
-from .measure import normalize
+from .measure import join_words, normalize
 
 MIN_STEM = 4
 # Prefixes that keep their hyphen when a word is split over a line break
@@ -40,7 +40,7 @@ def join_lines(lines: list[str]) -> str:
             else:
                 text = head + line
             continue
-        text = f"{text} {line}"
+        text = join_words(text, line)
     return text
 
 

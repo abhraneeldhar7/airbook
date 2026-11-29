@@ -69,6 +69,29 @@ def words(text: str) -> list[str]:
     return text.split()
 
 
+def join_words(left: str, right: str) -> str:
+    """Join two pieces of text, restoring the space a tight kern swallowed.
+
+    A word that ends where the next begins with no space is almost always two
+    words whose gap fell under the spacing threshold: each side of the seam is
+    word sized and the seam is not part of a long run of letters.
+    """
+    if not left or not right:
+        return left + right
+    if left[-1].isspace() or right[0].isspace():
+        return left + right
+    if not (left[-1].isalpha() and right[0].isalpha()):
+        return left + right
+    tail = left.rsplit(" ", 1)[-1]
+    head = right.split(" ", 1)[0]
+    if len(tail) >= MIN_SEAM and len(head) >= MIN_SEAM:
+        return f"{left} {right}"
+    return left + right
+
+
+MIN_SEAM = 3
+
+
 def normalize(text: str) -> str:
     """NFKC, ligatures, zero width marks and whitespace. Safe for every kind of text."""
     import unicodedata
