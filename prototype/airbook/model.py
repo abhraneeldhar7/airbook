@@ -87,6 +87,7 @@ class Page:
     source: str = "native"
     text_coverage: float = 0.0
     image_coverage: float = 0.0
+    largest_image_coverage: float = 0.0
     full_page_image: bool = False
     is_garbled: bool = False
     needs_ocr: bool = False
@@ -94,6 +95,9 @@ class Page:
     column_count: int = 1
     figure_coverage: float = 0.0
     content_bounds: tuple[float, float, float, float] | None = None
+    # Text read from the rendered page. Kept even when the native layer wins,
+    # because two independent readers that agree are strong evidence.
+    ocr_text: str = ""
     lines: list[Line] = field(default_factory=list)
     image_ids: list[str] = field(default_factory=list)
 

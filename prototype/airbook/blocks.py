@@ -15,8 +15,11 @@ from .measure import digit_ratio, words
 from .model import Block, Document, Line, Page, Typography
 
 GAP_FACTOR = 1.45
+# Body text is generous with vertical space: a real paragraph break is well over one leading
+PARAGRAPH_BREAK = 0.35
 INDENT_FACTOR = 1.2
 STYLE_GAP = 0.12
+WRAP_GAP = 0.3
 HEADING_MAX_WORDS = 14
 HEADING_MAX_LINES = 2
 HEADING_MAX_CHARS = 80
@@ -47,9 +50,12 @@ def run(doc: Document) -> None:
             block = _block(page, group, doc.typography)
             if block.text:
                 page_blocks[page.number].append(block)
-    doc.blocks = _in_order(doc, page_blocks)
-    _join_wrapped_headings(doc)
-    _mark_display(doc.blocks)
+    ordered = _in_order(doc, page_blocks)
+    _join_wrapped_headings(ordered)
+    _mark_display(ordered)
+    for index, block in enumerate(ordered):
+        block.id = f"b{index}"
+    doc.blocks = ordered
 
 
 def _in_order(doc: Document, page_blocks: dict[int, list[Block]]) -> list[Block]:
@@ -63,8 +69,6 @@ def _in_order(doc: Document, page_blocks: dict[int, list[Block]]) -> list[Block]
         else:
             blocks.sort(key=lambda block: (block.y, block.x))
         ordered.extend(blocks)
-    for index, block in enumerate(ordered):
-        block.id = f"b{index}"
     return ordered
 
 
@@ -133,7 +137,7 @@ def _widest_gutter(filled: list[int], bins: int) -> tuple[int, int] | None:
 
 def _groups(content: list[Line], ordered: list[Line], typography: Typography) -> list[list[Line]]:
     """Paragraph runs: break on a vertical gap, an indent change or a style change."""
-    gap_limit = GAP_FACTOR * typography.spacing
+    gap_limit = typography.spacing * (1.0 + PARAGRAPH_BREAK)
     indent = typography.body_size * INDENT_FACTOR
     size_gap = STYLE_GAP * max(typography.body_size, 1.0)
     groups: list[list[Line]] = []
@@ -141,9 +145,15 @@ def _groups(content: list[Line], ordered: list[Line], typography: Typography) ->
         if not groups:
             groups.append([line])
             continue
-        previous = groups[-1][-1]
+        group = groups[-1]
+        previous = group[-1]
+        # A wrapped heading closes only after its last line, however far it breaks below
+        if _same_heading(group, line, typography):
+            group.append(line)
+            continue
         breaks = (
             line.y - previous.bottom > gap_limit
+            or line.y - previous.y > gap_limit
             or abs(line.size - previous.size) > size_gap
             or line.mono != previous.mono
             or line.math != previous.math
@@ -152,8 +162,34 @@ def _groups(content: list[Line], ordered: list[Line], typography: Typography) ->
         if breaks:
             groups.append([line])
         else:
-            groups[-1].append(line)
+            group.append(line)
     return groups
+
+
+def _is_heading_style(group: list[Line], typography: Typography) -> bool:
+    """Heading styled: larger than the body, or all caps, or bold and short."""
+    first = group[0]
+    size = max(line.size for line in group)
+    caps = first.text.isupper() and any(char.isalpha() for char in first.text)
+    larger = typography.body_size > 0 and size >= typography.body_size * HEADING_SIZE_RATIO
+    return larger or caps or all(line.bold for line in group)
+
+
+def _same_heading(group: list[Line], line: Line, typography: Typography) -> bool:
+    """True when the line continues a heading set in the same style as the group.
+
+    The first line is already heading styled, the gap is still that of a wrapped
+    heading, and the incoming line is styled the same way.
+    """
+    if len(group) >= HEADING_MAX_LINES:
+        return False
+    if abs(line.size - group[0].size) > 1.0:
+        return False
+    if not _is_heading_style(group, typography):
+        return False
+    if line.y - group[-1].bottom > WRAP_GAP * typography.spacing:
+        return False
+    return not group[-1].text.rstrip().endswith((".", "?", "!", ":", ";"))
 
 
 def _block(page: Page, group: list[Line], typography: Typography) -> Block:
@@ -220,9 +256,13 @@ def _is_heading(group: list[Line], text: str, typography: Typography) -> bool:
     bold = all(line.bold for line in group)
     if not (larger or bold or caps):
         return False
-    # A wrapped heading must not read like a sentence cut in half
+    # A wrapped heading must not read like a sentence cut in half. A lowercase
+    # continuation is fine for text set far larger than the body, which is a
+    # display heading, but not for body sized bold text.
     if len(group) > 1:
-        return not _ends_sentence(group[-1].text.strip()) and not group[-1].text.strip()[:1].islower()
+        if _ends_sentence(group[-1].text.strip()):
+            return False
+        return larger or caps or not group[-1].text.strip()[:1].islower()
     return not _ends_sentence(text) or larger
 
 
@@ -231,7 +271,8 @@ def _ends_sentence(text: str) -> bool:
 
 
 def _is_quote(group: list[Line]) -> bool:
-    return len(group) >= QUOTE_MIN_LINES and all(line.italic for line in group)
+    """Italic prose. A single italic line is an aside or a running head, not a quote."""
+    return len(group) >= QUOTE_MIN_LINES and all(line.italic for line in group) and len(_join(group)) > 120
 
 
 def _join(group: list[Line]) -> str:
@@ -241,23 +282,21 @@ def _join(group: list[Line]) -> str:
 # ------------------------------------------------------------------ headings
 
 
-def _join_wrapped_headings(doc: Document) -> None:
+def _join_wrapped_headings(blocks: list[Block]) -> list[Block]:
     """A heading printed over two lines is one heading, not a parent and a child.
 
-    The second line is styled like the first, follows with no extra gap, sits at
-    the same left edge, and does not close the headline like a sentence.
+    The second line is styled like the first, follows on the next baseline, and
+    does not close the headline like a sentence.
     """
     merged: list[Block] = []
-    for block in doc.blocks:
+    for block in blocks:
         previous = merged[-1] if merged else None
         if previous and _wrapped(previous, block):
             previous.text = f"{previous.text} {block.text}".strip()
             previous.h = max(previous.h, block.h)
             continue
         merged.append(block)
-    for index, block in enumerate(merged):
-        block.id = f"b{index}"
-    doc.blocks = merged
+    return merged
 
 
 def _wrapped(previous: Block, block: Block) -> bool:

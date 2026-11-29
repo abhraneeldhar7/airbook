@@ -78,8 +78,9 @@ def _ocr_pass(path: Path, doc: Document, pages: list[int]) -> list[int]:
         ocr_lines = [line for line in _lines(page.number, parsed.text_items) if line.is_ocr]
         if not ocr_lines:
             continue
+        page.ocr_text = normalize(" ".join(line.text for line in ocr_lines))
         native = normalize(" ".join(line.text for line in page.lines))
-        read = normalize(" ".join(line.text for line in ocr_lines))
+        read = page.ocr_text
         if not _better(read, native):
             continue
         page.source = "mixed" if native else "scan"
@@ -127,6 +128,7 @@ def _document(path: Path, result) -> Document:
         if complexity is not None:
             page.text_coverage = float(complexity.text_coverage or 0.0)
             page.image_coverage = float(complexity.image_coverage or 0.0)
+            page.largest_image_coverage = float(complexity.largest_image_coverage or 0.0)
             page.full_page_image = bool(complexity.full_page_image)
             page.is_garbled = bool(complexity.is_garbled)
             page.needs_ocr = bool(complexity.needs_ocr)

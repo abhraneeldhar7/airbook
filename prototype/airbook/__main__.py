@@ -10,7 +10,7 @@ import argparse
 import time
 from pathlib import Path
 
-from . import assets, pipeline, write
+from . import pipeline, write
 
 
 def cmd_build(args: argparse.Namespace) -> int:

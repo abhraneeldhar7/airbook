@@ -25,7 +25,7 @@ def main() -> int:
         doc = pipeline.analyse(pipeline.load(path))
         by_number = {page.number: page.kind for page in doc.pages}
         wrong = [
-            (number, expected, by_number.get(number))
+            (int(number), expected, by_number.get(int(number)))
             for number, expected in book["pages"].items()
             if by_number.get(int(number)) != expected
         ]

@@ -8,7 +8,7 @@
         "2": "blank",
         "3": "toc",
         "5": "title",
-        "7": "blank"
+        "7": "epigraph"
       }
     },
     {
@@ -44,10 +44,9 @@
         "2": "title",
         "3": "title",
         "4": "copyright",
-        "5": "blank",
+        "5": "dedication",
         "7": "toc",
         "11": "toc",
-        "12": "blank",
         "13": "content"
       }
     },
