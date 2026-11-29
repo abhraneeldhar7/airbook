@@ -34,6 +34,7 @@ def analyse(doc: Document) -> Document:
 
 def build(path: str | Path, out: str | Path, ocr: str = "auto") -> Document:
     doc = analyse(load(path, ocr=ocr))
-    assets.run(doc, Path(out))
-    write.run(doc, Path(out))
+    directory = Path(out)
+    assets.run(doc, directory)
+    write.run(doc, directory)
     return doc

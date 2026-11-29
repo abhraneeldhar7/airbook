@@ -59,6 +59,22 @@ def run(doc: Document) -> None:
         page.kind = _kind(doc, page, total)
         if page.kind == "cover":
             page.source = "scan"
+    _drop_repeated_titles(doc)
+
+
+def _drop_repeated_titles(doc: Document) -> None:
+    """A title page printed twice is one title page. The first occurrence stands."""
+    seen: set[str] = set()
+    for page in doc.pages:
+        if page.kind != "title":
+            continue
+        key = alnum(_text(page))
+        if not key:
+            continue
+        if key in seen:
+            page.kind = "front"
+            continue
+        seen.add(key)
 
 
 def _kind(doc: Document, page: Page, total: int) -> str:

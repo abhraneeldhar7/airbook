@@ -11,7 +11,8 @@ before sections are cut.
 
 from __future__ import annotations
 
-from .measure import digit_ratio, words
+from . import clean
+from .measure import digit_ratio, normalize, words
 from .model import Block, Document, Line, Page, Typography
 
 GAP_FACTOR = 1.45
@@ -193,11 +194,15 @@ def _same_heading(group: list[Line], line: Line, typography: Typography) -> bool
 
 
 def _block(page: Page, group: list[Line], typography: Typography) -> Block:
-    text = _join(group)
+    kind = _classify(group, _join(group), typography)
+    # Code and formulas keep their own line breaks and their own hyphens
+    text = normalize("\n".join(line.text for line in group)) if kind in ("code", "formula") else clean.join_lines(
+        [line.text for line in group]
+    )
     return Block(
         id="",
         page=page.number,
-        kind=_classify(group, text, typography),
+        kind=kind,
         text=text,
         x=min(line.x for line in group),
         y=min(line.y for line in group),

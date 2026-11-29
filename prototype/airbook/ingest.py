@@ -253,7 +253,7 @@ def _split_runs(group: list) -> list[list]:
 
 def _make_line(number: int, run: list) -> Line:
     text = normalize(_join(run))
-    size = max(float(item.font_height or item.height or 0.0) for item in run)
+    size = _line_size(run)
     names = " ".join((item.font_name or "").lower() for item in run)
     weights = [item.font_weight for item in run if item.font_weight]
     bold = any(hint in names for hint in BOLD_HINTS) or (
@@ -277,6 +277,22 @@ def _make_line(number: int, run: list) -> Line:
             round(sum(float(item.confidence) for item in scored) / len(scored), 3) if scored else None
         ),
     )
+
+
+def _line_size(run: list) -> float:
+    """Character weighted glyph height for one line.
+
+    A single stray character drawn larger must not make a folio look like a
+    heading, so the height is weighted by how much text sits at each size.
+    """
+    weights: dict[float, int] = {}
+    for item in run:
+        height = float(item.font_height or item.height or 0.0)
+        if height > 0:
+            weights[height] = weights.get(height, 0) + len(item.text)
+    if not weights:
+        return 0.0
+    return max(weights.items(), key=lambda entry: entry[1])[0]
 
 
 def _join(run: list) -> str:

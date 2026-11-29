@@ -81,3 +81,8 @@ def normalize(text: str) -> str:
 def alnum(text: str) -> str:
     """Lowercase letters and digits only, for comparing identity strings."""
     return "".join(c for c in text.lower() if c.isalnum())
+
+
+def normalize_key(text: str) -> str:
+    """Comparison key for repeated text: letters and digits, case dropped."""
+    return alnum(normalize(text))

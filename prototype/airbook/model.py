@@ -151,7 +151,7 @@ class Facts:
 
 @dataclass(slots=True)
 class Typography:
-    body_size: float = 0.0
+    body_size: float = 10.0
     spacing: float = 14.0
     margin_left: float = 0.0
     margin_right: float = 0.0

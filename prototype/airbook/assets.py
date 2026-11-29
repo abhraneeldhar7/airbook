@@ -27,9 +27,18 @@ def run(doc: Document, out: Path) -> None:
     _cover(doc, directory)
     _figures(doc, directory)
     for block in doc.blocks:
-        block.asset = next(
-            (asset.path for asset in doc.assets if asset.kind == "figure" and asset.page == block.page), None
-        )
+        block.asset = _figure_for(doc, block)
+
+
+def _figure_for(doc: Document, block) -> str | None:
+    """Path of the figure asset that belongs to a block, by page and overlap."""
+    for asset in doc.assets:
+        if asset.kind != "figure" or asset.page != block.page:
+            continue
+        if asset.y + asset.h < block.y or block.y + block.h < asset.y:
+            continue
+        return asset.path
+    return None
 
 
 def _cover(doc: Document, directory: Path) -> None:
